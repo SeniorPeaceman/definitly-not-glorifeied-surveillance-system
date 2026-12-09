@@ -19,6 +19,12 @@ import {
   createPoseLandmarker,
   drawPoses,
 } from "./pose-tracking.js";
+import {
+  CUES,
+  DEFAULT_PLAYER_TIMER_SECONDS,
+  LEGACY_STORAGE_KEY,
+  STORAGE_KEY,
+} from "./game-settings.js";
 
 // Set model limits, frame cadence, track lifetime, and per-cue repeat cooldown.
 const MAX_FACES = 20;
@@ -27,21 +33,9 @@ const MAX_POSES = 20;
 const INFERENCE_INTERVAL_MS = 1000 / 12;
 const TRACK_TIMEOUT_MS = 3500;
 const CUE_COOLDOWN_MS = 1200;
-const STORAGE_KEY = "definitly-not-glorified-surveillance-system-v1";
-const LEGACY_STORAGE_KEY = "cue-carnival-game-v1";
 const WASM_URL =
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
 
-// Connect each detectable cue to its slider, display label, and default points.
-const CUES = [
-  { id: "fist", label: "Fist", input: "points-fist" },
-  { id: "raised-fist", label: "Raised fist", input: "points-raised-fist" },
-  { id: "middle-finger", label: "Middle finger", input: "points-middle-finger" },
-  { id: "open-mouth", label: "Open mouth", input: "points-open-mouth" },
-  { id: "lowered-brows", label: "Lowered brows", input: "points-lowered-brows" },
-  { id: "both-arms-raised", label: "Both arms raised", input: "points-both-arms-raised" },
-  { id: "arms-spread", label: "Arms spread", input: "points-arms-spread" },
-];
 const cueById = new Map(CUES.map((cue) => [cue.id, cue]));
 
 // Load only saved game data and tolerate missing, invalid, or blocked storage.
@@ -93,6 +87,17 @@ function readSavedGame() {
 }
 
 const savedGame = readSavedGame();
+const gameSettings = {
+  ...Object.fromEntries(CUES.map((cue) => [
+    cue.id,
+    Number.isFinite(savedGame.settings[cue.id])
+      ? Math.max(0, Math.min(10, savedGame.settings[cue.id]))
+      : cue.defaultPoints,
+  ])),
+  playerTimerSeconds: Number.isFinite(savedGame.settings.playerTimerSeconds)
+    ? Math.max(5, Math.min(3600, savedGame.settings.playerTimerSeconds))
+    : DEFAULT_PLAYER_TIMER_SECONDS,
+};
 const playerScores = new Map(savedGame.playerScores.map((score) => [score.id, score]));
 let unassignedScores = savedGame.unassignedScores;
 // Keep active pose tracks in memory; only the scoreboard is persisted.
@@ -131,12 +136,11 @@ function saveGame() {
 
   try {
     const savedPlayerScores = [...playerScores.values()];
-    const savedData = { nextPlayerId, playerScores: savedPlayerScores, unassignedScores };
-    savedData.settings = {
-      ...Object.fromEntries(
-        CUES.map(({ id, input }) => [id, Number(document.querySelector(`#${input}`).value)]),
-      ),
-      playerTimerSeconds: getPlayerTimerSeconds(),
+    const savedData = {
+      nextPlayerId,
+      playerScores: savedPlayerScores,
+      unassignedScores,
+      settings: { ...gameSettings },
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(savedData));
     localStorage.removeItem(LEGACY_STORAGE_KEY);
@@ -147,8 +151,7 @@ function saveGame() {
 
 // Read the current slider value for a detected cue.
 function getPoints(cueId) {
-  const cue = cueById.get(cueId);
-  return cue ? Number(document.querySelector(`#${cue.input}`).value) : 0;
+  return gameSettings[cueId] ?? 0;
 }
 
 // Create a zero-point score and empty action list for a newly numbered player.
@@ -192,37 +195,8 @@ function updateScoreboard() {
   }
 }
 
-function getPlayerTimerSeconds() {
-  const minutesInput = document.querySelector("#player-timer-minutes");
-  const secondsInput = document.querySelector("#player-timer-seconds");
-  const minutes = Math.max(0, Math.min(60, Number(minutesInput?.value) || 0));
-  const seconds = Math.max(0, Math.min(59, Number(secondsInput?.value) || 0));
-  return Math.max(5, minutes * 60 + seconds);
-}
-
-function formatTimer(seconds) {
-  const wholeSeconds = Math.max(0, Math.ceil(seconds));
-  const minutes = Math.floor(wholeSeconds / 60);
-  const remainder = wholeSeconds % 60;
-  return `${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`;
-}
-
-// Mirror slider values in their outputs and optionally persist the settings.
-function updatePointControls(save = true) {
-  for (const cue of CUES) {
-    const input = document.querySelector(`#${cue.input}`);
-    const output = document.querySelector(`#${cue.input}-value`);
-    output.value = `+${input.value}`;
-  }
-  const timerOutput = document.querySelector("#player-timer-value");
-  if (timerOutput) {
-    timerOutput.value = formatTimer(getPlayerTimerSeconds());
-  }
-  if (save) saveGame();
-}
-
 function syncPlayerTimers(now) {
-  const durationMs = getPlayerTimerSeconds() * 1000;
+  const durationMs = gameSettings.playerTimerSeconds * 1000;
   for (const track of poseTracks.values()) {
     if (track.timerDurationMs !== durationMs) {
       track.timerDurationMs = durationMs;
@@ -399,8 +373,8 @@ function matchPoses(poseLandmarks, now) {
       lastSeen: now,
       cueStates: new Map(),
       lastAwardAt: new Map(),
-      timerDurationMs: getPlayerTimerSeconds() * 1000,
-      timerEndsAt: now + getPlayerTimerSeconds() * 1000,
+      timerDurationMs: gameSettings.playerTimerSeconds * 1000,
+      timerEndsAt: now + gameSettings.playerTimerSeconds * 1000,
     };
     poseTracks.set(newTrack.id, newTrack);
     ensurePlayerScore(newTrack.id);
@@ -742,40 +716,10 @@ function deleteSavedData() {
   }
 }
 
-const timerMinutesInput = document.querySelector("#player-timer-minutes");
-const timerSecondsInput = document.querySelector("#player-timer-seconds");
-const savedTimerSeconds = savedGame.settings.playerTimerSeconds;
-if (Number.isFinite(savedTimerSeconds)) {
-  const safeSeconds = Math.max(5, Math.min(3600, savedTimerSeconds));
-  timerMinutesInput.value = String(Math.floor(safeSeconds / 60));
-  timerSecondsInput.value = String(safeSeconds % 60);
-}
-
-for (const timerInput of [timerMinutesInput, timerSecondsInput]) {
-  timerInput.addEventListener("input", () => updatePointControls());
-  timerInput.addEventListener("change", () => {
-    const durationMs = getPlayerTimerSeconds() * 1000;
-    for (const track of poseTracks.values()) {
-      track.timerDurationMs = durationMs;
-      track.timerEndsAt = performance.now() + durationMs;
-    }
-    updatePointControls();
-  });
-}
-
-// Restore saved slider choices when present; defaults remain unsaved on initial load.
-for (const cue of CUES) {
-  const input = document.querySelector(`#${cue.input}`);
-  const savedValue = savedGame.settings[cue.id];
-  if (Number.isFinite(savedValue)) input.value = String(Math.max(0, Math.min(10, savedValue)));
-  input.addEventListener("input", updatePointControls);
-}
-
 // Connect page actions and initialize the scoreboard without rewriting cleared settings.
 startButton.addEventListener("click", startCamera);
 stopButton.addEventListener("click", () => stopCamera());
 deleteSavedDataButton.addEventListener("click", deleteSavedData);
 window.addEventListener("pagehide", () => stopCamera("Camera closed."));
 
-updatePointControls(false);
 updateScoreboard();

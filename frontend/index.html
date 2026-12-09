@@ -6,11 +6,17 @@
     <title>definitly not glorified surveillance system</title>
     <!-- Keep only the video-feed rules; all other elements use browser defaults. -->
     <link rel="stylesheet" href="./game.css">
-    <!-- Start the game after the document is available. -->
     <script type="module" src="../backend/app.js"></script>
   </head>
   <body>
     <main>
+      <header>
+        <h1>Camera and scores</h1>
+        <nav class="page-navigation" aria-label="Main navigation">
+          <a href="./index.html" aria-current="page">Camera and scores</a>
+          <a href="./settings.html">Timer and points</a>
+        </nav>
+      </header>
 
       <!-- Camera controls and live detector counts. -->
       <section>
@@ -29,29 +35,9 @@
 
       <!-- Show the current scoreboard and remove its persistent browser copy. -->
       <section>
-        <h3>Scores</h3>
+        <h2>Scores</h2>
         <ol id="score-list" aria-label="Player and unassigned point totals"></ol>
         <button id="delete-saved-data-button" type="button">Delete saved data</button>
-      </section>
-
-      <!-- Timer and cue sliders configure the live game. -->
-      <section>
-        <h2>Player timer</h2>
-        <p class="timer-controls">
-          <label for="player-timer-minutes">Minutes <input id="player-timer-minutes" type="number" min="0" max="60" step="1" value="5"></label>
-          <span aria-hidden="true">:</span>
-          <label for="player-timer-seconds">Seconds <input id="player-timer-seconds" type="number" min="0" max="59" step="1" value="0"></label>
-          <output id="player-timer-value" for="player-timer-minutes player-timer-seconds">05:00</output>
-        </p>
-
-        <h2>Points per cue</h2>
-        <p><label for="points-fist">Fist</label> <input id="points-fist" type="range" min="0" max="10" step="1" value="2"> <output id="points-fist-value" for="points-fist">+2</output></p>
-        <p><label for="points-raised-fist">Raised fist</label> <input id="points-raised-fist" type="range" min="0" max="10" step="1" value="3"> <output id="points-raised-fist-value" for="points-raised-fist">+3</output></p>
-        <p><label for="points-middle-finger">Middle finger</label> <input id="points-middle-finger" type="range" min="0" max="10" step="1" value="5"> <output id="points-middle-finger-value" for="points-middle-finger">+5</output></p>
-        <p><label for="points-open-mouth">Open mouth</label> <input id="points-open-mouth" type="range" min="0" max="10" step="1" value="1"> <output id="points-open-mouth-value" for="points-open-mouth">+1</output></p>
-        <p><label for="points-lowered-brows">Lowered brows</label> <input id="points-lowered-brows" type="range" min="0" max="10" step="1" value="1"> <output id="points-lowered-brows-value" for="points-lowered-brows">+1</output></p>
-        <p><label for="points-both-arms-raised">Both arms raised</label> <input id="points-both-arms-raised" type="range" min="0" max="10" step="1" value="2"> <output id="points-both-arms-raised-value" for="points-both-arms-raised">+2</output></p>
-        <p><label for="points-arms-spread">Arms spread</label> <input id="points-arms-spread" type="range" min="0" max="10" step="1" value="2"> <output id="points-arms-spread-value" for="points-arms-spread">+2</output></p>
       </section>
     </main>
   </body>

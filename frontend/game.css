@@ -22,6 +22,17 @@
   transform: scaleX(-1);
 }
 
+.page-navigation {
+  display: flex;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.page-navigation a[aria-current="page"] {
+  font-weight: 700;
+}
+
+
 .timer-controls {
   display: flex;
   align-items: end;
