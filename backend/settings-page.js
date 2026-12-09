@@ -6,6 +6,7 @@ import {
 } from "./game-settings.js";
 
 const settingsStatus = document.querySelector("#settings-status");
+const playerList = document.querySelector("#player-list");
 const timerMinutesInput = document.querySelector("#player-timer-minutes");
 const timerSecondsInput = document.querySelector("#player-timer-seconds");
 
@@ -69,6 +70,73 @@ function saveSettings() {
   }
 }
 
+function renderPlayers() {
+  playerList.replaceChildren();
+  const storedGame = readStoredGame();
+  const players = storedGame.playerScores ?? storedGame.faceScores ?? storedGame.players ?? [];
+
+  if (!Array.isArray(players) || players.length === 0) {
+    const emptyState = document.createElement("li");
+    emptyState.textContent = "No players yet. Start the camera to add players.";
+    playerList.append(emptyState);
+    return;
+  }
+
+  for (const player of [...players].sort((first, second) => first.id - second.id)) {
+    if (!Number.isInteger(player.id) || !Number.isFinite(player.points)) continue;
+    const item = document.createElement("li");
+    item.className = "player-entry";
+    const details = document.createElement("div");
+    details.className = "player-details";
+    const title = document.createElement("strong");
+    title.textContent = `Player ${player.id}`;
+    const adjustment = Number.isFinite(player.timerAdjustmentSeconds)
+      ? player.timerAdjustmentSeconds
+      : 0;
+    const summary = document.createElement("span");
+    summary.textContent = `Points: ${player.points} | Timer adjustment: ${adjustment > 0 ? "+" : ""}${adjustment}s`;
+    details.append(title, summary);
+
+    const controls = document.createElement("div");
+    controls.className = "player-adjustments";
+    for (const change of [-1, 1]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.playerId = String(player.id);
+      button.dataset.change = String(change);
+      button.setAttribute(
+        "aria-label",
+        `${change > 0 ? "Add" : "Subtract"} 1 point and ${change > 0 ? "add" : "subtract"} 1 second for Player ${player.id}`,
+      );
+      button.textContent = change > 0 ? "+1 pt / +1 s" : "-1 pt / -1 s";
+      controls.append(button);
+    }
+
+    item.append(details, controls);
+    playerList.append(item);
+  }
+}
+
+function adjustPlayer(playerId, change) {
+  const storedGame = readStoredGame();
+  const players = storedGame.playerScores ?? storedGame.faceScores ?? storedGame.players ?? [];
+  const player = players.find((entry) => entry.id === playerId);
+  if (!player) return;
+
+  player.points = (Number(player.points) || 0) + change;
+  player.timerAdjustmentSeconds = (Number(player.timerAdjustmentSeconds) || 0) + change;
+  storedGame.playerScores = players;
+
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(storedGame));
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
+    settingsStatus.textContent = `Player ${playerId}: ${change > 0 ? "+1 point and +1 second" : "-1 point and -1 second"}.`;
+    renderPlayers();
+  } catch {
+    settingsStatus.textContent = "Browser storage is unavailable; player changes will not persist.";
+  }
+}
+
 const savedSettings = readStoredGame().settings ?? {};
 const savedTimerSeconds = Number.isFinite(savedSettings.playerTimerSeconds)
   ? clamp(savedSettings.playerTimerSeconds, 5, 3600)
@@ -96,4 +164,15 @@ for (const input of [timerMinutesInput, timerSecondsInput]) {
   });
 }
 
+playerList.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-player-id][data-change]");
+  if (!button) return;
+  adjustPlayer(Number(button.dataset.playerId), Number(button.dataset.change));
+});
+
+window.addEventListener("storage", (event) => {
+  if (event.key === STORAGE_KEY || event.key === LEGACY_STORAGE_KEY) renderPlayers();
+});
+
 updateTimerOutput();
+renderPlayers();

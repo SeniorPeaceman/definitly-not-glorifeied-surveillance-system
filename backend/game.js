@@ -69,7 +69,14 @@ function readSavedGame() {
         const cue = CUES.find(({ label }) => label === previousAction);
         if (cue) actions[cue.id] = 1;
       }
-      return { id: score.id, points: score.points, actions };
+      return {
+        id: score.id,
+        points: score.points,
+        actions,
+        timerAdjustmentSeconds: Number.isFinite(score.timerAdjustmentSeconds)
+          ? score.timerAdjustmentSeconds
+          : 0,
+      };
     });
     const unassignedScores = Array.isArray(saved?.unassignedScores)
       ? saved.unassignedScores.filter(Number.isFinite)
@@ -200,7 +207,7 @@ function syncPlayerTimers(now) {
   for (const track of poseTracks.values()) {
     if (track.timerDurationMs !== durationMs) {
       track.timerDurationMs = durationMs;
-      track.timerEndsAt = now + durationMs;
+      track.timerEndsAt = now + durationMs + track.timerAdjustmentSeconds * 1000;
     }
   }
 }
@@ -360,8 +367,10 @@ function matchPoses(poseLandmarks, now) {
       return track;
     }
 
+    const newPlayerId = nextPlayerId++;
+    const timerAdjustmentSeconds = playerScores.get(newPlayerId)?.timerAdjustmentSeconds ?? 0;
     const newTrack = {
-      id: nextPlayerId++,
+      id: newPlayerId,
       ...bounds,
       anchors: Object.fromEntries(Object.entries(bounds.anchors).map(([key, point]) => [key, {
         ...point,
@@ -374,7 +383,8 @@ function matchPoses(poseLandmarks, now) {
       cueStates: new Map(),
       lastAwardAt: new Map(),
       timerDurationMs: gameSettings.playerTimerSeconds * 1000,
-      timerEndsAt: now + gameSettings.playerTimerSeconds * 1000,
+      timerAdjustmentSeconds,
+      timerEndsAt: now + (gameSettings.playerTimerSeconds + timerAdjustmentSeconds) * 1000,
     };
     poseTracks.set(newTrack.id, newTrack);
     ensurePlayerScore(newTrack.id);
@@ -715,6 +725,57 @@ function deleteSavedData() {
     setStatus("Could not delete saved data from browser storage.");
   }
 }
+
+window.addEventListener("storage", (event) => {
+  if (event.key !== STORAGE_KEY || !event.newValue) return;
+
+  try {
+    const updatedGame = JSON.parse(event.newValue);
+    const updatedSettings = updatedGame?.settings;
+    if (!updatedSettings || typeof updatedSettings !== "object") return;
+
+    for (const cue of CUES) {
+      const points = updatedSettings[cue.id];
+      if (Number.isFinite(points)) gameSettings[cue.id] = Math.max(0, Math.min(10, points));
+    }
+
+    const now = performance.now();
+    const updatedTimerSeconds = Number.isFinite(updatedSettings.playerTimerSeconds)
+      ? Math.max(5, Math.min(3600, updatedSettings.playerTimerSeconds))
+      : gameSettings.playerTimerSeconds;
+    if (updatedTimerSeconds !== gameSettings.playerTimerSeconds) {
+      gameSettings.playerTimerSeconds = updatedTimerSeconds;
+      for (const track of poseTracks.values()) {
+        track.timerDurationMs = updatedTimerSeconds * 1000;
+        track.timerEndsAt = now + (updatedTimerSeconds + track.timerAdjustmentSeconds) * 1000;
+      }
+    }
+
+    const updatedScores = Array.isArray(updatedGame.playerScores) ? updatedGame.playerScores : [];
+    for (const score of updatedScores) {
+      if (!Number.isInteger(score.id) || !Number.isFinite(score.points)) continue;
+      const previousScore = playerScores.get(score.id);
+      const previousAdjustment = previousScore?.timerAdjustmentSeconds ?? 0;
+      const timerAdjustmentSeconds = Number.isFinite(score.timerAdjustmentSeconds)
+        ? score.timerAdjustmentSeconds
+        : 0;
+      const track = poseTracks.get(score.id);
+      if (track && timerAdjustmentSeconds !== previousAdjustment) {
+        track.timerAdjustmentSeconds = timerAdjustmentSeconds;
+        track.timerEndsAt += (timerAdjustmentSeconds - previousAdjustment) * 1000;
+      }
+      playerScores.set(score.id, {
+        ...score,
+        actions: score.actions && typeof score.actions === "object" ? score.actions : {},
+        timerAdjustmentSeconds,
+      });
+    }
+
+    updateScoreboard();
+  } catch {
+    setStatus("Could not apply updated player settings.");
+  }
+});
 
 // Connect page actions and initialize the scoreboard without rewriting cleared settings.
 startButton.addEventListener("click", startCamera);

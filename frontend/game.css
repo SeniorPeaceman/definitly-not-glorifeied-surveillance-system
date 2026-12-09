@@ -56,3 +56,29 @@
   font-variant-numeric: tabular-nums;
   font-weight: 700;
 }
+
+#player-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.player-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid #ccc;
+}
+
+.player-details {
+  display: grid;
+  gap: 4px;
+}
+
+.player-adjustments {
+  display: flex;
+  gap: 8px;
+}
