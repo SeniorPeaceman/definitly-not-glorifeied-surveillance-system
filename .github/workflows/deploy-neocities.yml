@@ -32,13 +32,17 @@ jobs:
 
           deploy_dir="$(mktemp -d)"
           sed 's#\.\./backend/app\.js#./app.js#' frontend/index.html > "$deploy_dir/index.html"
+          sed 's#\.\./backend/settings-page\.js#./settings-page.js#' frontend/settings.html > "$deploy_dir/settings.html"
 
           curl --fail-with-body --silent --show-error \
             -H "Authorization: Bearer $NEOCITIES_API_KEY" \
             -F "index.html=@$deploy_dir/index.html" \
+            -F "settings.html=@$deploy_dir/settings.html" \
             -F "game.css=@frontend/game.css" \
             -F "app.js=@backend/app.js" \
             -F "game.js=@backend/game.js" \
+            -F "game-settings.js=@backend/game-settings.js" \
+            -F "settings-page.js=@backend/settings-page.js" \
             -F "face-tracking.js=@backend/face-tracking.js" \
             -F "hand-tracking.js=@backend/hand-tracking.js" \
             -F "pose-tracking.js=@backend/pose-tracking.js" \
