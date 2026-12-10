@@ -23,6 +23,7 @@ import {
   CUES,
   DEFAULT_PLAYER_TIMER_SECONDS,
   LEGACY_STORAGE_KEY,
+  PLAYER_UPDATES_CHANNEL,
   RULES_STORAGE_KEY,
   STORAGE_KEY,
 } from "./game-settings.js";
@@ -139,6 +140,9 @@ let animationFrameId;
 let timerPersistenceIntervalId;
 let lastInferenceAt = 0;
 const poseTracks = new Map();
+const playerUpdatesChannel = typeof BroadcastChannel === "function"
+  ? new BroadcastChannel(PLAYER_UPDATES_CHANNEL)
+  : undefined;
 
 // Cache the controls and output elements used by the game page.
 const startButton = document.querySelector("#start-button");
@@ -179,6 +183,7 @@ function saveGame() {
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(savedData));
     localStorage.removeItem(LEGACY_STORAGE_KEY);
+    playerUpdatesChannel?.postMessage({ type: "players-updated" });
   } catch {
     setStatus("Browser storage is unavailable; this session's scores will not persist.");
   }

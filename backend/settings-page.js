@@ -2,6 +2,7 @@ import {
   CUES,
   DEFAULT_PLAYER_TIMER_SECONDS,
   LEGACY_STORAGE_KEY,
+  PLAYER_UPDATES_CHANNEL,
   RULES_STORAGE_KEY,
   STORAGE_KEY,
 } from "./game-settings.js";
@@ -10,6 +11,9 @@ const settingsStatus = document.querySelector("#settings-status");
 const playerList = document.querySelector("#player-list");
 const timerMinutesInput = document.querySelector("#player-timer-minutes");
 const timerSecondsInput = document.querySelector("#player-timer-seconds");
+const playerUpdatesChannel = typeof BroadcastChannel === "function"
+  ? new BroadcastChannel(PLAYER_UPDATES_CHANNEL)
+  : undefined;
 
 function readStoredGame() {
   try {
@@ -207,6 +211,12 @@ playerList.addEventListener("click", (event) => {
   const button = event.target.closest("button[data-player-id][data-change]");
   if (!button) return;
   adjustPlayer(Number(button.dataset.playerId), Number(button.dataset.change));
+});
+
+playerUpdatesChannel?.addEventListener("message", refreshPlayers);
+window.addEventListener("focus", refreshPlayers);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) refreshPlayers();
 });
 
 window.addEventListener("storage", (event) => {
