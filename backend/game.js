@@ -229,8 +229,8 @@ function updateScoreboard() {
         .join(", ") || "None"
       : "Unavailable (player number cleared)";
     item.textContent = scoreEntry.kind === "player"
-      ? `Player (${scoreEntry.id}), Points: ${scoreEntry.points}, List of actions: ${actions}`
-      : `Unassigned total (${scoreEntry.index + 1}), Points: ${scoreEntry.points}, List of actions: ${actions}`;
+      ? `Player (${scoreEntry.id}), Seconds: ${scoreEntry.points}, List of actions: ${actions}`
+      : `Unassigned total (${scoreEntry.index + 1}), Seconds: ${scoreEntry.points}, List of actions: ${actions}`;
     scoreList.append(item);
   }
 }
@@ -628,7 +628,9 @@ function scoreCueEvents(cuesByPlayer, now) {
 
           const lastAwardAt = track.lastAwardAt.get(cueId) ?? -Infinity;
           if (now - lastAwardAt >= CUE_COOLDOWN_MS) {
-            playerScore.points += getPoints(cueId);
+            const points = getPoints(cueId);
+            playerScore.points += points;
+            track.timerEndsAt -= points * 1000;
             track.lastAwardAt.set(cueId, now);
             changed = true;
           }

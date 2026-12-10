@@ -11,6 +11,8 @@ const settingsStatus = document.querySelector("#settings-status");
 const playerList = document.querySelector("#player-list");
 const timerMinutesInput = document.querySelector("#player-timer-minutes");
 const timerSecondsInput = document.querySelector("#player-timer-seconds");
+const manualSecondsInput = document.querySelector("#manual-seconds");
+const manualSecondsOutput = document.querySelector("#manual-seconds-value");
 const playerUpdatesChannel = typeof BroadcastChannel === "function"
   ? new BroadcastChannel(PLAYER_UPDATES_CHANNEL)
   : undefined;
@@ -105,23 +107,17 @@ function renderPlayers(players) {
       : undefined;
     const summary = document.createElement("span");
     const timerText = remainingSeconds === undefined ? "--:--" : formatTimer(remainingSeconds);
-    summary.textContent = `Timer: ${timerText} | Points: ${player.points} | Adjustment: ${adjustment > 0 ? "+" : ""}${adjustment}s`;
+    summary.textContent = `Timer: ${timerText} | Seconds: ${player.points} | Timer change: ${adjustment > 0 ? "+" : ""}${adjustment}s`;
     details.append(title, summary);
 
     const controls = document.createElement("div");
     controls.className = "player-adjustments";
-    for (const change of [-1, 1]) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.dataset.playerId = String(player.id);
-      button.dataset.change = String(change);
-      button.setAttribute(
-        "aria-label",
-        `${change > 0 ? "Add" : "Subtract"} 1 point and ${change > 0 ? "add" : "subtract"} 1 second for Player ${player.id}`,
-      );
-      button.textContent = change > 0 ? "+1 pt / +1 s" : "-1 pt / -1 s";
-      controls.append(button);
-    }
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.playerId = String(player.id);
+    button.setAttribute("aria-label", `Give this player ${manualSecondsInput.value} seconds and take that amount from every other player`);
+    button.textContent = `Give +${manualSecondsInput.value}s`;
+    controls.append(button);
 
     item.append(details, controls);
     playerList.append(item);
@@ -154,24 +150,28 @@ function refreshPlayers() {
   renderPlayers(activePlayers);
 }
 
-function adjustPlayer(playerId, change) {
+function adjustPlayer(playerId) {
   const storedGame = readStoredGame();
   const players = storedGame.playerScores ?? storedGame.faceScores ?? storedGame.players ?? [];
-  const player = players.find((entry) => entry.id === playerId);
-  if (!player) return;
+  if (!players.some((player) => player.id === playerId)) return;
 
-  player.points = (Number(player.points) || 0) + change;
-  player.timerAdjustmentSeconds = (Number(player.timerAdjustmentSeconds) || 0) + change;
-  if (Number.isFinite(player.timerEndsAtEpochMs)) {
-    player.timerEndsAtEpochMs = Math.max(Date.now(), player.timerEndsAtEpochMs + change * 1000);
+  const amount = Number(manualSecondsInput.value);
+  const now = Date.now();
+  for (const player of players) {
+    const change = player.id === playerId ? amount : -amount;
+    player.points = (Number(player.points) || 0) + change;
+    player.timerAdjustmentSeconds = (Number(player.timerAdjustmentSeconds) || 0) + change;
+    if (Number.isFinite(player.timerEndsAtEpochMs)) {
+      player.timerEndsAtEpochMs = Math.max(now, player.timerEndsAtEpochMs + change * 1000);
+    }
   }
   storedGame.playerScores = players;
 
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(storedGame));
     localStorage.removeItem(LEGACY_STORAGE_KEY);
-    settingsStatus.textContent = `Player ${playerId}: ${change > 0 ? "+1 point and +1 second" : "-1 point and -1 second"}.`;
-    renderPlayers();
+    settingsStatus.textContent = `Player ${playerId} gains ${amount}s; every other player loses ${amount}s.`;
+    refreshPlayers();
   } catch {
     settingsStatus.textContent = "Browser storage is unavailable; player changes will not persist.";
   }
@@ -192,9 +192,9 @@ for (const cue of CUES) {
   const output = document.querySelector(`#${cue.input}-value`);
   const savedPoints = savedSettings[cue.id];
   input.value = String(Number.isFinite(savedPoints) ? clamp(savedPoints, 0, 10) : cue.defaultPoints);
-  output.value = `+${input.value}`;
+  output.value = `+${input.value}s`;
   input.addEventListener("input", () => {
-    output.value = `+${input.value}`;
+    output.value = `+${input.value}s`;
     saveSettings();
   });
 }
@@ -208,9 +208,17 @@ for (const input of [timerMinutesInput, timerSecondsInput]) {
 }
 
 playerList.addEventListener("click", (event) => {
-  const button = event.target.closest("button[data-player-id][data-change]");
+  const button = event.target.closest("button[data-player-id]");
   if (!button) return;
-  adjustPlayer(Number(button.dataset.playerId), Number(button.dataset.change));
+  adjustPlayer(Number(button.dataset.playerId));
+});
+
+manualSecondsInput.addEventListener("input", () => {
+  manualSecondsOutput.value = `${manualSecondsInput.value} s`;
+  for (const button of playerList.querySelectorAll("button[data-player-id]")) {
+    button.textContent = `Give +${manualSecondsInput.value}s`;
+    button.setAttribute("aria-label", `Give this player ${manualSecondsInput.value} seconds and take that amount from every other player`);
+  }
 });
 
 playerUpdatesChannel?.addEventListener("message", refreshPlayers);
@@ -236,7 +244,7 @@ window.addEventListener("storage", (event) => {
       const points = updatedRules[cue.id];
       const input = document.querySelector(`#${cue.input}`);
       input.value = String(Number.isFinite(points) ? clamp(points, 0, 10) : cue.defaultPoints);
-      document.querySelector(`#${cue.input}-value`).value = `+${input.value}`;
+      document.querySelector(`#${cue.input}-value`).value = `+${input.value}s`;
     }
   } catch {
     settingsStatus.textContent = "Could not load updated global rules.";

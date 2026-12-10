@@ -82,3 +82,20 @@
   display: flex;
   gap: 8px;
 }
+
+.manual-adjustment-controls {
+  display: grid;
+  gap: 6px;
+  max-width: 360px;
+}
+
+.manual-adjustment-controls label {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.manual-adjustment-controls output {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
