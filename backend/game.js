@@ -371,18 +371,23 @@ function matchPoses(poseLandmarks, now) {
     const track = trackIndex >= 0 && trackIndex < tracks.length ? tracks[trackIndex] : undefined;
     if (track) {
       const elapsed = Math.max((now - track.lastSeen) / 1000, INFERENCE_INTERVAL_MS / 1000);
-      const measuredVelocityX = (bounds.centerX - track.centerX) / elapsed;
-      const measuredVelocityY = (bounds.centerY - track.centerY) / elapsed;
+      const trackingSmoothing = 0.45;
+      const centerX = track.centerX + (bounds.centerX - track.centerX) * trackingSmoothing;
+      const centerY = track.centerY + (bounds.centerY - track.centerY) * trackingSmoothing;
+      const measuredVelocityX = (centerX - track.centerX) / elapsed;
+      const measuredVelocityY = (centerY - track.centerY) / elapsed;
       track.velocityX = track.velocityX * 0.6 + Math.max(-1.5, Math.min(1.5, measuredVelocityX)) * 0.4;
       track.velocityY = track.velocityY * 0.6 + Math.max(-1.5, Math.min(1.5, measuredVelocityY)) * 0.4;
       const anchors = {};
       for (const [key, point] of Object.entries(bounds.anchors)) {
         const previous = track.anchors[key];
-        const velocityX = previous ? (point.x - previous.x) / elapsed : 0;
-        const velocityY = previous ? (point.y - previous.y) / elapsed : 0;
+        const x = previous ? previous.x + (point.x - previous.x) * trackingSmoothing : point.x;
+        const y = previous ? previous.y + (point.y - previous.y) * trackingSmoothing : point.y;
+        const velocityX = previous ? (x - previous.x) / elapsed : 0;
+        const velocityY = previous ? (y - previous.y) / elapsed : 0;
         anchors[key] = {
-          x: point.x,
-          y: point.y,
+          x,
+          y,
           velocityX: previous
             ? previous.velocityX * 0.6 + Math.max(-1.5, Math.min(1.5, velocityX)) * 0.4
             : 0,
@@ -391,7 +396,14 @@ function matchPoses(poseLandmarks, now) {
             : 0,
         };
       }
-      Object.assign(track, bounds, { anchors, lastSeen: now });
+      Object.assign(track, bounds, {
+        centerX,
+        centerY,
+        width: track.width + (bounds.width - track.width) * trackingSmoothing,
+        height: track.height + (bounds.height - track.height) * trackingSmoothing,
+        anchors,
+        lastSeen: now,
+      });
       return track;
     }
 
@@ -451,42 +463,51 @@ function getPosePlayerFrames(poseLandmarks, playerTracks, now) {
     const track = playerTracks[index];
     if (!track) return undefined;
 
+    let bounds;
+    let covered;
     if (track.activeFaceBounds) {
-      const bounds = track.activeFaceBounds;
-      const padding = Math.max(bounds.width, bounds.height) * 0.05;
-      return {
-        playerId: track.id,
-        remainingMs: Math.max(0, track.timerEndsAt - now),
-        covered: false,
-        bounds: {
-          left: bounds.left - padding,
-          top: bounds.top - padding,
-          right: bounds.right + padding,
-          bottom: bounds.bottom + padding,
-        },
+      const faceBounds = track.activeFaceBounds;
+      const padding = Math.max(faceBounds.width, faceBounds.height) * 0.05;
+      bounds = {
+        left: faceBounds.left - padding,
+        top: faceBounds.top - padding,
+        right: faceBounds.right + padding,
+        bottom: faceBounds.bottom + padding,
       };
-    }
-
-    const head = poseHead(pose);
-    if (!head) return undefined;
-    const leftShoulder = pose[11];
-    const rightShoulder = pose[12];
-    let width = track.width * 1.15;
-    if (leftShoulder && rightShoulder) {
-      width = Math.max(width, Math.abs(rightShoulder.x - leftShoulder.x) * 1.25);
-    }
-    width = Math.max(0.12, width);
-    const height = width * 1.25;
-    return {
-      playerId: track.id,
-      remainingMs: Math.max(0, track.timerEndsAt - now),
-      covered: true,
-      bounds: {
+      covered = false;
+    } else {
+      const head = poseHead(pose);
+      if (!head) return undefined;
+      const leftShoulder = pose[11];
+      const rightShoulder = pose[12];
+      let width = track.width * 1.15;
+      if (leftShoulder && rightShoulder) {
+        width = Math.max(width, Math.abs(rightShoulder.x - leftShoulder.x) * 1.25);
+      }
+      width = Math.max(0.12, width);
+      const height = width * 1.25;
+      bounds = {
         left: Math.max(0, head.x - width / 2),
         top: Math.max(0, head.y - height * 0.55),
         right: Math.min(1, head.x + width / 2),
         bottom: Math.min(1, head.y + height * 0.45),
-      },
+      };
+      covered = true;
+    }
+
+    const smoothing = 0.4;
+    if (track.displayFrameBounds) {
+      bounds = Object.fromEntries(Object.entries(bounds).map(([edge, value]) => [
+        edge,
+        track.displayFrameBounds[edge] + (value - track.displayFrameBounds[edge]) * smoothing,
+      ]));
+    }
+    track.displayFrameBounds = bounds;
+    return {
+      playerId: track.id,
+      remainingMs: Math.max(0, track.timerEndsAt - now),
+      covered,
+      bounds,
     };
   }).filter(Boolean);
 }
