@@ -77,6 +77,9 @@ function readSavedGame() {
         timerAdjustmentSeconds: Number.isFinite(score.timerAdjustmentSeconds)
           ? score.timerAdjustmentSeconds
           : 0,
+        timerEndsAtEpochMs: Number.isFinite(score.timerEndsAtEpochMs)
+          ? score.timerEndsAtEpochMs
+          : undefined,
       };
     });
     const unassignedScores = Array.isArray(saved?.unassignedScores)
@@ -133,6 +136,7 @@ let handLandmarker;
 let poseLandmarker;
 let cameraStream;
 let animationFrameId;
+let timerPersistenceIntervalId;
 let lastInferenceAt = 0;
 const poseTracks = new Map();
 
@@ -160,7 +164,14 @@ function saveGame() {
   if (!storageEnabled) return;
 
   try {
-    const savedPlayerScores = [...playerScores.values()];
+    const now = performance.now();
+    const nowEpochMs = Date.now();
+    const savedPlayerScores = [...playerScores.values()].map((score) => {
+      const track = poseTracks.get(score.id);
+      return track
+        ? { ...score, timerEndsAtEpochMs: nowEpochMs + Math.max(0, track.timerEndsAt - now) }
+        : score;
+    });
     const savedData = {
       nextPlayerId,
       playerScores: savedPlayerScores,
@@ -696,6 +707,7 @@ async function startCamera() {
 
     stopButton.disabled = false;
     lastInferenceAt = 0;
+    timerPersistenceIntervalId = window.setInterval(saveGame, 5000);
     setStatus("Camera live. Points and player numbers are saved on this device only.");
     animationFrameId = requestAnimationFrame(detectFrame);
   } catch (error) {
@@ -710,6 +722,10 @@ function stopCamera(message = "Camera off. Scores stay saved on this device.") {
   if (animationFrameId !== undefined) {
     cancelAnimationFrame(animationFrameId);
     animationFrameId = undefined;
+  }
+  if (timerPersistenceIntervalId !== undefined) {
+    window.clearInterval(timerPersistenceIntervalId);
+    timerPersistenceIntervalId = undefined;
   }
   cameraStream?.getTracks().forEach((track) => track.stop());
   cameraStream = undefined;
@@ -761,12 +777,22 @@ window.addEventListener("storage", (event) => {
         ? Math.max(5, Math.min(3600, updatedRules.playerTimerSeconds))
         : DEFAULT_PLAYER_TIMER_SECONDS;
       syncPlayerTimers(performance.now());
+      saveGame();
       return;
     }
 
     if (event.key !== STORAGE_KEY || !event.newValue) return;
     const updatedGame = JSON.parse(event.newValue);
     const updatedScores = Array.isArray(updatedGame.playerScores) ? updatedGame.playerScores : [];
+    const updatedPlayerIds = new Set(updatedScores
+      .filter((score) => Number.isInteger(score.id) && Number.isFinite(score.points))
+      .map((score) => score.id));
+    for (const id of playerScores.keys()) {
+      if (updatedPlayerIds.has(id)) continue;
+      playerScores.delete(id);
+      poseTracks.delete(id);
+    }
+
     for (const score of updatedScores) {
       if (!Number.isInteger(score.id) || !Number.isFinite(score.points)) continue;
       const previousScore = playerScores.get(score.id);

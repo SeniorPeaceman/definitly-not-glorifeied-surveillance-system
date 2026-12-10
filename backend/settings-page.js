@@ -75,10 +75,8 @@ function saveSettings() {
   }
 }
 
-function renderPlayers() {
+function renderPlayers(players) {
   playerList.replaceChildren();
-  const storedGame = readStoredGame();
-  const players = storedGame.playerScores ?? storedGame.faceScores ?? storedGame.players ?? [];
 
   if (!Array.isArray(players) || players.length === 0) {
     const emptyState = document.createElement("li");
@@ -98,8 +96,12 @@ function renderPlayers() {
     const adjustment = Number.isFinite(player.timerAdjustmentSeconds)
       ? player.timerAdjustmentSeconds
       : 0;
+    const remainingSeconds = Number.isFinite(player.timerEndsAtEpochMs)
+      ? Math.max(0, Math.ceil((player.timerEndsAtEpochMs - Date.now()) / 1000))
+      : undefined;
     const summary = document.createElement("span");
-    summary.textContent = `Points: ${player.points} | Timer adjustment: ${adjustment > 0 ? "+" : ""}${adjustment}s`;
+    const timerText = remainingSeconds === undefined ? "--:--" : formatTimer(remainingSeconds);
+    summary.textContent = `Timer: ${timerText} | Points: ${player.points} | Adjustment: ${adjustment > 0 ? "+" : ""}${adjustment}s`;
     details.append(title, summary);
 
     const controls = document.createElement("div");
@@ -122,6 +124,32 @@ function renderPlayers() {
   }
 }
 
+function refreshPlayers() {
+  const storedGame = readStoredGame();
+  const savedPlayers = storedGame.playerScores ?? storedGame.faceScores ?? storedGame.players ?? [];
+  if (!Array.isArray(savedPlayers)) {
+    renderPlayers([]);
+    return;
+  }
+
+  const now = Date.now();
+  const activePlayers = savedPlayers.filter((player) =>
+    !Number.isFinite(player.timerEndsAtEpochMs) || player.timerEndsAtEpochMs > now,
+  );
+
+  if (activePlayers.length !== savedPlayers.length) {
+    storedGame.playerScores = activePlayers;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(storedGame));
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
+    } catch {
+      settingsStatus.textContent = "Browser storage is unavailable; expired players could not be removed.";
+    }
+  }
+
+  renderPlayers(activePlayers);
+}
+
 function adjustPlayer(playerId, change) {
   const storedGame = readStoredGame();
   const players = storedGame.playerScores ?? storedGame.faceScores ?? storedGame.players ?? [];
@@ -130,6 +158,9 @@ function adjustPlayer(playerId, change) {
 
   player.points = (Number(player.points) || 0) + change;
   player.timerAdjustmentSeconds = (Number(player.timerAdjustmentSeconds) || 0) + change;
+  if (Number.isFinite(player.timerEndsAtEpochMs)) {
+    player.timerEndsAtEpochMs = Math.max(Date.now(), player.timerEndsAtEpochMs + change * 1000);
+  }
   storedGame.playerScores = players;
 
   try {
@@ -179,7 +210,7 @@ playerList.addEventListener("click", (event) => {
 });
 
 window.addEventListener("storage", (event) => {
-  if (event.key === STORAGE_KEY || event.key === LEGACY_STORAGE_KEY) renderPlayers();
+  if (event.key === STORAGE_KEY || event.key === LEGACY_STORAGE_KEY) refreshPlayers();
   if (event.key !== RULES_STORAGE_KEY) return;
 
   try {
@@ -203,4 +234,5 @@ window.addEventListener("storage", (event) => {
 });
 
 updateTimerOutput();
-renderPlayers();
+refreshPlayers();
+window.setInterval(refreshPlayers, 5000);
