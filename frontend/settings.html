@@ -3,22 +3,23 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Timer and points | definitly not glorified surveillance system</title>
+    <title>Admin | definitly not glorified surveillance system</title>
     <link rel="stylesheet" href="./game.css">
     <script type="module" src="../backend/settings-page.js"></script>
   </head>
   <body>
     <main>
       <header>
-        <h1>Timer and points</h1>
+        <h1>Admin</h1>
         <nav class="page-navigation" aria-label="Main navigation">
           <a href="./index.html">Camera and scores</a>
-          <a href="./settings.html" aria-current="page">Timer and points</a>
+          <a href="./settings.html" aria-current="page">Admin</a>
         </nav>
       </header>
 
       <section>
-        <h2>Player timer</h2>
+        <h2>Global game rules</h2>
+        <h3>Player timer</h3>
         <p class="timer-controls">
           <label for="player-timer-minutes">Minutes <input id="player-timer-minutes" type="number" min="0" max="60" step="1" value="5"></label>
           <span aria-hidden="true">:</span>
@@ -33,7 +34,7 @@
       </section>
 
       <section>
-        <h2>Points per cue</h2>
+        <h3>Points per cue</h3>
         <p><label for="points-fist">Fist</label> <input id="points-fist" type="range" min="0" max="10" step="1" value="2"> <output id="points-fist-value" for="points-fist">+2</output></p>
         <p><label for="points-raised-fist">Raised fist</label> <input id="points-raised-fist" type="range" min="0" max="10" step="1" value="3"> <output id="points-raised-fist-value" for="points-raised-fist">+3</output></p>
         <p><label for="points-middle-finger">Middle finger</label> <input id="points-middle-finger" type="range" min="0" max="10" step="1" value="5"> <output id="points-middle-finger-value" for="points-middle-finger">+5</output></p>

@@ -11,8 +11,10 @@ The GitHub Actions workflow deploys the site to Neocities on every push to
 3. Add a repository secret named `NEOCITIES_API_KEY` with that key as its value.
 4. Push to `main`, or run **Deploy to Neocities** from the repository's Actions tab.
 
-The camera and scores page is `frontend/index.html`; timer and point controls are
-in `frontend/settings.html`. Both use the stylesheet in `frontend/`, and the
+The camera and scores page is `frontend/index.html`; global rules and player
+controls are in the Admin page at `frontend/settings.html`. Rule changes sync
+across open tabs in the same browser and site origin. Both pages use the
+stylesheet in `frontend/`, and the
 JavaScript modules are in `backend/`. The workflow packages those files into the
 root-level layout expected by Neocities before uploading. Player numbers, totals,
 and settings persist in this browser. Player numbers are assigned from tracked pose skeletons, not face

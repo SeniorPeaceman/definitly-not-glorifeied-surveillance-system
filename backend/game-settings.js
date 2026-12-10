@@ -1,5 +1,6 @@
 export const STORAGE_KEY = "definitly-not-glorified-surveillance-system-v1";
 export const LEGACY_STORAGE_KEY = "cue-carnival-game-v1";
+export const RULES_STORAGE_KEY = "definitly-not-glorified-surveillance-system-rules-v1";
 export const DEFAULT_PLAYER_TIMER_SECONDS = 300;
 
 export const CUES = [

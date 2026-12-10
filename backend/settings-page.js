@@ -2,6 +2,7 @@ import {
   CUES,
   DEFAULT_PLAYER_TIMER_SECONDS,
   LEGACY_STORAGE_KEY,
+  RULES_STORAGE_KEY,
   STORAGE_KEY,
 } from "./game-settings.js";
 
@@ -15,6 +16,15 @@ function readStoredGame() {
     const storedValue = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY);
     const storedGame = JSON.parse(storedValue ?? "null");
     return storedGame && typeof storedGame === "object" ? storedGame : {};
+  } catch {
+    return {};
+  }
+}
+
+function readGlobalRules() {
+  try {
+    const storedRules = JSON.parse(localStorage.getItem(RULES_STORAGE_KEY) ?? "null");
+    return storedRules && typeof storedRules === "object" ? storedRules : {};
   } catch {
     return {};
   }
@@ -48,12 +58,8 @@ function normalizeTimerInputs() {
 }
 
 function saveSettings() {
-  const storedGame = readStoredGame();
-  const previousSettings = storedGame.settings && typeof storedGame.settings === "object"
-    ? storedGame.settings
-    : {};
   const settings = {
-    ...previousSettings,
+    ...readGlobalRules(),
     playerTimerSeconds: getTimerSeconds(),
     ...Object.fromEntries(CUES.map((cue) => [
       cue.id,
@@ -62,9 +68,8 @@ function saveSettings() {
   };
 
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...storedGame, settings }));
-    localStorage.removeItem(LEGACY_STORAGE_KEY);
-    settingsStatus.textContent = "Settings saved.";
+    localStorage.setItem(RULES_STORAGE_KEY, JSON.stringify(settings));
+    settingsStatus.textContent = "Global rules saved for this browser.";
   } catch {
     settingsStatus.textContent = "Browser storage is unavailable; settings will not persist.";
   }
@@ -137,7 +142,10 @@ function adjustPlayer(playerId, change) {
   }
 }
 
-const savedSettings = readStoredGame().settings ?? {};
+const savedSettings = {
+  ...(readStoredGame().settings ?? {}),
+  ...readGlobalRules(),
+};
 const savedTimerSeconds = Number.isFinite(savedSettings.playerTimerSeconds)
   ? clamp(savedSettings.playerTimerSeconds, 5, 3600)
   : DEFAULT_PLAYER_TIMER_SECONDS;
@@ -172,6 +180,26 @@ playerList.addEventListener("click", (event) => {
 
 window.addEventListener("storage", (event) => {
   if (event.key === STORAGE_KEY || event.key === LEGACY_STORAGE_KEY) renderPlayers();
+  if (event.key !== RULES_STORAGE_KEY) return;
+
+  try {
+    const updatedRules = event.newValue ? JSON.parse(event.newValue) : {};
+    const updatedTimerSeconds = Number.isFinite(updatedRules.playerTimerSeconds)
+      ? clamp(updatedRules.playerTimerSeconds, 5, 3600)
+      : DEFAULT_PLAYER_TIMER_SECONDS;
+    timerMinutesInput.value = String(Math.floor(updatedTimerSeconds / 60));
+    timerSecondsInput.value = String(updatedTimerSeconds % 60);
+    updateTimerOutput();
+
+    for (const cue of CUES) {
+      const points = updatedRules[cue.id];
+      const input = document.querySelector(`#${cue.input}`);
+      input.value = String(Number.isFinite(points) ? clamp(points, 0, 10) : cue.defaultPoints);
+      document.querySelector(`#${cue.input}-value`).value = `+${input.value}`;
+    }
+  } catch {
+    settingsStatus.textContent = "Could not load updated global rules.";
+  }
 });
 
 updateTimerOutput();

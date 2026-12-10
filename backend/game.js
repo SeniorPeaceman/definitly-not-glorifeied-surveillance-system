@@ -23,6 +23,7 @@ import {
   CUES,
   DEFAULT_PLAYER_TIMER_SECONDS,
   LEGACY_STORAGE_KEY,
+  RULES_STORAGE_KEY,
   STORAGE_KEY,
 } from "./game-settings.js";
 
@@ -94,17 +95,34 @@ function readSavedGame() {
 }
 
 const savedGame = readSavedGame();
+function readGlobalRules() {
+  try {
+    const storedRules = JSON.parse(localStorage.getItem(RULES_STORAGE_KEY) ?? "null");
+    return storedRules && typeof storedRules === "object" ? storedRules : {};
+  } catch {
+    return {};
+  }
+}
+
+const globalRules = { ...savedGame.settings, ...readGlobalRules() };
 const gameSettings = {
   ...Object.fromEntries(CUES.map((cue) => [
     cue.id,
-    Number.isFinite(savedGame.settings[cue.id])
-      ? Math.max(0, Math.min(10, savedGame.settings[cue.id]))
+    Number.isFinite(globalRules[cue.id])
+      ? Math.max(0, Math.min(10, globalRules[cue.id]))
       : cue.defaultPoints,
   ])),
-  playerTimerSeconds: Number.isFinite(savedGame.settings.playerTimerSeconds)
-    ? Math.max(5, Math.min(3600, savedGame.settings.playerTimerSeconds))
+  playerTimerSeconds: Number.isFinite(globalRules.playerTimerSeconds)
+    ? Math.max(5, Math.min(3600, globalRules.playerTimerSeconds))
     : DEFAULT_PLAYER_TIMER_SECONDS,
 };
+try {
+  if (!localStorage.getItem(RULES_STORAGE_KEY) && Object.keys(savedGame.settings).length > 0) {
+    localStorage.setItem(RULES_STORAGE_KEY, JSON.stringify(gameSettings));
+  }
+} catch {
+  // Keep the saved-game settings as the fallback when browser storage is unavailable.
+}
 const playerScores = new Map(savedGame.playerScores.map((score) => [score.id, score]));
 let unassignedScores = savedGame.unassignedScores;
 // Keep active pose tracks in memory; only the scoreboard is persisted.
@@ -147,7 +165,6 @@ function saveGame() {
       nextPlayerId,
       playerScores: savedPlayerScores,
       unassignedScores,
-      settings: { ...gameSettings },
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(savedData));
     localStorage.removeItem(LEGACY_STORAGE_KEY);
@@ -713,6 +730,7 @@ function deleteSavedData() {
   try {
     localStorage.removeItem(STORAGE_KEY);
     localStorage.removeItem(LEGACY_STORAGE_KEY);
+    localStorage.removeItem(RULES_STORAGE_KEY);
     storageEnabled = false;
     stopCamera("Saved data deleted. Camera stopped.");
     playerScores.clear();
@@ -727,30 +745,27 @@ function deleteSavedData() {
 }
 
 window.addEventListener("storage", (event) => {
-  if (event.key !== STORAGE_KEY || !event.newValue) return;
-
   try {
-    const updatedGame = JSON.parse(event.newValue);
-    const updatedSettings = updatedGame?.settings;
-    if (!updatedSettings || typeof updatedSettings !== "object") return;
+    if (event.key === RULES_STORAGE_KEY) {
+      const updatedRules = event.newValue ? JSON.parse(event.newValue) : {};
+      if (!updatedRules || typeof updatedRules !== "object") return;
 
-    for (const cue of CUES) {
-      const points = updatedSettings[cue.id];
-      if (Number.isFinite(points)) gameSettings[cue.id] = Math.max(0, Math.min(10, points));
-    }
-
-    const now = performance.now();
-    const updatedTimerSeconds = Number.isFinite(updatedSettings.playerTimerSeconds)
-      ? Math.max(5, Math.min(3600, updatedSettings.playerTimerSeconds))
-      : gameSettings.playerTimerSeconds;
-    if (updatedTimerSeconds !== gameSettings.playerTimerSeconds) {
-      gameSettings.playerTimerSeconds = updatedTimerSeconds;
-      for (const track of poseTracks.values()) {
-        track.timerDurationMs = updatedTimerSeconds * 1000;
-        track.timerEndsAt = now + (updatedTimerSeconds + track.timerAdjustmentSeconds) * 1000;
+      for (const cue of CUES) {
+        const points = updatedRules[cue.id];
+        gameSettings[cue.id] = Number.isFinite(points)
+          ? Math.max(0, Math.min(10, points))
+          : cue.defaultPoints;
       }
+
+      gameSettings.playerTimerSeconds = Number.isFinite(updatedRules.playerTimerSeconds)
+        ? Math.max(5, Math.min(3600, updatedRules.playerTimerSeconds))
+        : DEFAULT_PLAYER_TIMER_SECONDS;
+      syncPlayerTimers(performance.now());
+      return;
     }
 
+    if (event.key !== STORAGE_KEY || !event.newValue) return;
+    const updatedGame = JSON.parse(event.newValue);
     const updatedScores = Array.isArray(updatedGame.playerScores) ? updatedGame.playerScores : [];
     for (const score of updatedScores) {
       if (!Number.isInteger(score.id) || !Number.isFinite(score.points)) continue;
@@ -773,7 +788,7 @@ window.addEventListener("storage", (event) => {
 
     updateScoreboard();
   } catch {
-    setStatus("Could not apply updated player settings.");
+    setStatus("Could not apply updated game data.");
   }
 });
 
