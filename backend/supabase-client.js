@@ -1,4 +1,4 @@
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 
 export const SUPABASE_URL = "https://ghxbdqtmwgwjecwicejm.supabase.co";
 export const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_YjVZKF90AAAZQst-kdOKHw_h4XYy4gq";
@@ -40,6 +40,7 @@ export async function saveSharedGame(gameState) {
   if (!Array.isArray(data?.players)) {
     throw new Error("Supabase returned no players array after save.");
   }
+  console.log("Supabase player sync verified:", data.players);
   return data;
 }
 
