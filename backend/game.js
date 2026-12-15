@@ -27,6 +27,11 @@ import {
   RULES_STORAGE_KEY,
   STORAGE_KEY,
 } from "./game-settings.js";
+import {
+  loadSharedGame,
+  saveSharedGame,
+  subscribeSharedGame,
+} from "./supabase-client.js";
 
 // Set model limits, frame cadence, track lifetime, and per-cue repeat cooldown.
 const MAX_FACES = 20;
@@ -184,6 +189,14 @@ function saveGame() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(savedData));
     localStorage.removeItem(LEGACY_STORAGE_KEY);
     playerUpdatesChannel?.postMessage({ type: "players-updated" });
+    saveSharedGame({
+      nextPlayerId,
+      players: savedPlayerScores,
+      unassignedScores,
+      rules: gameSettings,
+    }).catch(() => {
+      setStatus("Browser state is active, but Supabase could not be reached.");
+    });
   } catch {
     setStatus("Browser storage is unavailable; this session's scores will not persist.");
   }
@@ -852,4 +865,56 @@ stopButton.addEventListener("click", () => stopCamera());
 deleteSavedDataButton.addEventListener("click", deleteSavedData);
 window.addEventListener("pagehide", () => stopCamera("Camera closed."));
 
+function applySharedGame(row) {
+  if (!row) return;
+
+  if (row.rules && typeof row.rules === "object") {
+    for (const cue of CUES) {
+      const points = row.rules[cue.id];
+      gameSettings[cue.id] = Number.isFinite(points)
+        ? Math.max(0, Math.min(10, points))
+        : cue.defaultPoints;
+    }
+    gameSettings.playerTimerSeconds = Number.isFinite(row.rules.playerTimerSeconds)
+      ? Math.max(5, Math.min(3600, row.rules.playerTimerSeconds))
+      : DEFAULT_PLAYER_TIMER_SECONDS;
+    syncPlayerTimers(performance.now());
+  }
+
+  if (Number.isInteger(row.next_player_id)) nextPlayerId = row.next_player_id;
+  if (Array.isArray(row.players)) {
+    playerScores.clear();
+    for (const score of row.players) {
+      if (!Number.isInteger(score.id) || !Number.isFinite(score.points)) continue;
+      playerScores.set(score.id, {
+        id: score.id,
+        points: score.points,
+        actions: score.actions && typeof score.actions === "object" ? score.actions : {},
+        timerAdjustmentSeconds: Number.isFinite(score.timerAdjustmentSeconds)
+          ? score.timerAdjustmentSeconds
+          : 0,
+        timerEndsAtEpochMs: Number.isFinite(score.timerEndsAtEpochMs)
+          ? score.timerEndsAtEpochMs
+          : undefined,
+      });
+    }
+  }
+  if (Array.isArray(row.unassigned_scores)) {
+    unassignedScores = row.unassigned_scores.filter(Number.isFinite);
+  }
+
+  updateScoreboard();
+}
+
+async function initializeSharedGame() {
+  try {
+    const sharedGame = await loadSharedGame();
+    applySharedGame(sharedGame);
+  } catch {
+    setStatus("Using browser-local state; Supabase could not be reached.");
+  }
+  subscribeSharedGame(applySharedGame);
+}
+
 updateScoreboard();
+initializeSharedGame();

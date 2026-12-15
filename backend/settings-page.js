@@ -6,6 +6,11 @@ import {
   RULES_STORAGE_KEY,
   STORAGE_KEY,
 } from "./game-settings.js";
+import {
+  loadSharedGame,
+  saveSharedGame,
+  subscribeSharedGame,
+} from "./supabase-client.js";
 
 const settingsStatus = document.querySelector("#settings-status");
 const playerList = document.querySelector("#player-list");
@@ -63,7 +68,7 @@ function normalizeTimerInputs() {
   updateTimerOutput();
 }
 
-function saveSettings() {
+async function saveSettings() {
   const settings = {
     ...readGlobalRules(),
     playerTimerSeconds: getTimerSeconds(),
@@ -75,9 +80,16 @@ function saveSettings() {
 
   try {
     localStorage.setItem(RULES_STORAGE_KEY, JSON.stringify(settings));
-    settingsStatus.textContent = "Global rules saved for this browser.";
+    const latest = await loadSharedGame().catch(() => null);
+    await saveSharedGame({
+      nextPlayerId: latest?.next_player_id ?? readStoredGame().nextPlayerId,
+      players: latest?.players ?? readStoredGame().playerScores ?? [],
+      unassignedScores: latest?.unassigned_scores ?? readStoredGame().unassignedScores ?? [],
+      rules: settings,
+    });
+    settingsStatus.textContent = "Global rules saved.";
   } catch {
-    settingsStatus.textContent = "Browser storage is unavailable; settings will not persist.";
+    settingsStatus.textContent = "Rules saved locally, but Supabase could not be reached.";
   }
 }
 
@@ -124,8 +136,33 @@ function renderPlayers(players) {
   }
 }
 
-function refreshPlayers() {
-  const storedGame = readStoredGame();
+async function refreshPlayers() {
+  let storedGame = readStoredGame();
+  try {
+    const sharedGame = await loadSharedGame();
+    if (sharedGame) {
+      storedGame = {
+        nextPlayerId: sharedGame.next_player_id,
+        playerScores: sharedGame.players,
+        unassignedScores: sharedGame.unassigned_scores,
+      };
+      if (sharedGame.rules && typeof sharedGame.rules === "object") {
+        for (const cue of CUES) {
+          const points = sharedGame.rules[cue.id];
+          const input = document.querySelector(`#${cue.input}`);
+          input.value = String(Number.isFinite(points) ? clamp(points, 0, 10) : cue.defaultPoints);
+          document.querySelector(`#${cue.input}-value`).value = `+${input.value}s`;
+        }
+        if (Number.isFinite(sharedGame.rules.playerTimerSeconds)) {
+          timerMinutesInput.value = String(Math.floor(sharedGame.rules.playerTimerSeconds / 60));
+          timerSecondsInput.value = String(sharedGame.rules.playerTimerSeconds % 60);
+          updateTimerOutput();
+        }
+      }
+    }
+  } catch {
+    settingsStatus.textContent = "Showing browser-local players; Supabase could not be reached.";
+  }
   const savedPlayers = storedGame.playerScores ?? storedGame.faceScores ?? storedGame.players ?? [];
   if (!Array.isArray(savedPlayers)) {
     renderPlayers([]);
@@ -150,9 +187,15 @@ function refreshPlayers() {
   renderPlayers(activePlayers);
 }
 
-function adjustPlayer(playerId) {
+async function adjustPlayer(playerId) {
   const storedGame = readStoredGame();
-  const players = storedGame.playerScores ?? storedGame.faceScores ?? storedGame.players ?? [];
+  let players = storedGame.playerScores ?? storedGame.faceScores ?? storedGame.players ?? [];
+  try {
+    const latest = await loadSharedGame();
+    if (Array.isArray(latest?.players)) players = latest.players;
+  } catch {
+    // Keep browser-local players if Supabase is temporarily unavailable.
+  }
   if (!players.some((player) => player.id === playerId)) return;
 
   const amount = Number(manualSecondsInput.value);
@@ -170,6 +213,13 @@ function adjustPlayer(playerId) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(storedGame));
     localStorage.removeItem(LEGACY_STORAGE_KEY);
+    const latest = await loadSharedGame().catch(() => null);
+    await saveSharedGame({
+      nextPlayerId: latest?.next_player_id ?? storedGame.nextPlayerId,
+      players,
+      unassignedScores: latest?.unassigned_scores ?? storedGame.unassignedScores ?? [],
+      rules: latest?.rules ?? { ...readGlobalRules() },
+    });
     settingsStatus.textContent = `Player ${playerId} gains ${amount}s; every other player loses ${amount}s.`;
     refreshPlayers();
   } catch {
@@ -253,4 +303,7 @@ window.addEventListener("storage", (event) => {
 
 updateTimerOutput();
 refreshPlayers();
+subscribeSharedGame((row) => {
+  if (row) refreshPlayers();
+});
 window.setInterval(refreshPlayers, 5000);

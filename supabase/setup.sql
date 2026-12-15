@@ -1,0 +1,48 @@
+create table if not exists public.game_state (
+  id text primary key,
+  next_player_id integer not null default 1,
+  players jsonb not null default '[]'::jsonb,
+  unassigned_scores jsonb not null default '[]'::jsonb,
+  rules jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.game_state enable row level security;
+
+drop policy if exists "Public game state read" on public.game_state;
+drop policy if exists "Public game state insert" on public.game_state;
+drop policy if exists "Public game state update" on public.game_state;
+
+create policy "Public game state read"
+  on public.game_state
+  for select
+  using (true);
+
+create policy "Public game state insert"
+  on public.game_state
+  for insert
+  with check (true);
+
+create policy "Public game state update"
+  on public.game_state
+  for update
+  using (true)
+  with check (true);
+
+insert into public.game_state (id)
+values ('main')
+on conflict (id) do nothing;
+
+do $$
+begin
+  if not exists (
+    select 1
+    from pg_publication_tables
+    where pubname = 'supabase_realtime'
+      and schemaname = 'public'
+      and tablename = 'game_state'
+  ) then
+    alter publication supabase_realtime add table public.game_state;
+  end if;
+end
+$$;
