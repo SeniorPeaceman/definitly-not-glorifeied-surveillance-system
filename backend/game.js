@@ -28,10 +28,10 @@ import {
   STORAGE_KEY,
 } from "./game-settings.js";
 import {
-  loadSharedGame,
-  saveSharedGame,
-  subscribeSharedGame,
-} from "./supabase-client.js";
+  readSharedGameState,
+  writeSharedGameState,
+  subscribeToSharedGameState,
+} from "./shared-game.js";
 
 // Set model limits, frame cadence, track lifetime, and per-cue repeat cooldown.
 const MAX_FACES = 20;
@@ -190,7 +190,7 @@ function saveGame() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(savedData));
     localStorage.removeItem(LEGACY_STORAGE_KEY);
     playerUpdatesChannel?.postMessage({ type: "players-updated" });
-    saveSharedGame({
+    writeSharedGameState({
       nextPlayerId,
       players: savedPlayerScores,
       unassignedScores,
@@ -452,9 +452,9 @@ function matchPoses(poseLandmarks, now) {
     poseTracks.set(newTrack.id, newTrack);
     const playerScore = ensurePlayerScore(newTrack.id);
     saveGame();
-    saveSharedGame({
+    writeSharedGameState({
       nextPlayerId,
-      players: [playerScore],
+      players: [...playerScores.values()],
       unassignedScores,
       rules: gameSettings,
     }).then((savedRow) => {
@@ -898,7 +898,7 @@ function applySharedGame(row) {
     syncPlayerTimers(performance.now());
   }
 
-  if (Number.isInteger(row.next_player_id)) nextPlayerId = row.next_player_id;
+  if (Number.isInteger(row.nextPlayerId)) nextPlayerId = row.nextPlayerId;
   if (Array.isArray(row.players) && row.players.length > 0) {
     for (const score of row.players) {
       if (!Number.isInteger(score.id) || !Number.isFinite(score.points)) continue;
@@ -915,8 +915,8 @@ function applySharedGame(row) {
       });
     }
   }
-  if (Array.isArray(row.unassigned_scores)) {
-    unassignedScores = row.unassigned_scores.filter(Number.isFinite);
+  if (Array.isArray(row.unassignedScores)) {
+    unassignedScores = row.unassignedScores.filter(Number.isFinite);
   }
 
   updateScoreboard();
@@ -954,9 +954,9 @@ function applySharedPlayers(players) {
 
 async function initializeSharedGame() {
   try {
-    const sharedGame = await loadSharedGame();
+    const sharedGame = await readSharedGameState();
     applySharedGame(sharedGame);
-    const verifiedGame = await saveSharedGame({
+    const verifiedGame = await writeSharedGameState({
       nextPlayerId,
       players: [...playerScores.values()],
       unassignedScores,
@@ -967,11 +967,11 @@ async function initializeSharedGame() {
     console.error("Supabase game-state load failed:", error);
     setStatus("Using browser-local state; Supabase could not be reached.");
   }
-  subscribeSharedGame(applySharedGame);
+  subscribeToSharedGameState(applySharedGame);
   if (sharedSyncIntervalId === undefined) {
     sharedSyncIntervalId = window.setInterval(async () => {
       try {
-        const sharedGame = await loadSharedGame();
+        const sharedGame = await readSharedGameState();
         applySharedGame(sharedGame);
       } catch (error) {
         console.error("Supabase game-state polling failed:", error);

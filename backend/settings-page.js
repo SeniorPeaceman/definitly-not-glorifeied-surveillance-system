@@ -7,10 +7,10 @@ import {
   STORAGE_KEY,
 } from "./game-settings.js";
 import {
-  loadSharedGame,
-  saveSharedGame,
-  subscribeSharedGame,
-} from "./supabase-client.js";
+  readSharedGameState,
+  writeSharedGameState,
+  subscribeToSharedGameState,
+} from "./shared-game.js";
 
 const settingsStatus = document.querySelector("#settings-status");
 const supabaseStatus = document.querySelector("#supabase-status");
@@ -82,11 +82,11 @@ async function saveSettings() {
 
   try {
     localStorage.setItem(RULES_STORAGE_KEY, JSON.stringify(settings));
-    const latest = await loadSharedGame().catch(() => null);
-    await saveSharedGame({
-      nextPlayerId: latest?.next_player_id ?? readStoredGame().nextPlayerId,
+    const latest = await readSharedGameState().catch(() => null);
+    await writeSharedGameState({
+      nextPlayerId: latest?.nextPlayerId ?? readStoredGame().nextPlayerId,
       players: latest?.players ?? readStoredGame().playerScores ?? [],
-      unassignedScores: latest?.unassigned_scores ?? readStoredGame().unassignedScores ?? [],
+      unassignedScores: latest?.unassignedScores ?? readStoredGame().unassignedScores ?? [],
       rules: settings,
     });
     settingsStatus.textContent = "Global rules saved.";
@@ -141,13 +141,13 @@ function renderPlayers(players) {
 async function refreshPlayers() {
   let storedGame = readStoredGame();
   try {
-    const sharedGame = await loadSharedGame();
+    const sharedGame = await readSharedGameState();
     supabaseStatus.value = "Supabase connected.";
     if (sharedGame) {
       storedGame = {
-        nextPlayerId: sharedGame.next_player_id,
+        nextPlayerId: sharedGame.nextPlayerId,
         playerScores: Array.isArray(sharedGame.players) ? sharedGame.players : [],
-        unassignedScores: sharedGame.unassigned_scores,
+        unassignedScores: sharedGame.unassignedScores,
       };
       if (sharedGame.rules && typeof sharedGame.rules === "object") {
         for (const cue of CUES) {
@@ -196,7 +196,7 @@ async function adjustPlayer(playerId) {
   const storedGame = readStoredGame();
   let players = storedGame.playerScores ?? storedGame.faceScores ?? storedGame.players ?? [];
   try {
-    const latest = await loadSharedGame();
+    const latest = await readSharedGameState();
     if (Array.isArray(latest?.players)) players = latest.players;
   } catch {
     // Keep browser-local players if Supabase is temporarily unavailable.
@@ -218,11 +218,11 @@ async function adjustPlayer(playerId) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(storedGame));
     localStorage.removeItem(LEGACY_STORAGE_KEY);
-    const latest = await loadSharedGame().catch(() => null);
-    await saveSharedGame({
-      nextPlayerId: latest?.next_player_id ?? storedGame.nextPlayerId,
+    const latest = await readSharedGameState().catch(() => null);
+    await writeSharedGameState({
+      nextPlayerId: latest?.nextPlayerId ?? storedGame.nextPlayerId,
       players,
-      unassignedScores: latest?.unassigned_scores ?? storedGame.unassignedScores ?? [],
+      unassignedScores: latest?.unassignedScores ?? storedGame.unassignedScores ?? [],
       rules: latest?.rules ?? { ...readGlobalRules() },
     });
     settingsStatus.textContent = `Player ${playerId} gains ${amount}s; every other player loses ${amount}s.`;
@@ -309,7 +309,7 @@ window.addEventListener("storage", (event) => {
 
 updateTimerOutput();
 refreshPlayers();
-subscribeSharedGame(
+subscribeToSharedGameState(
   (row) => {
     if (row) refreshPlayers();
   },

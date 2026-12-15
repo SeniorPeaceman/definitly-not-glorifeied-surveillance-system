@@ -43,6 +43,7 @@ jobs:
             -F "game.js=@backend/game.js" \
             -F "game-settings.js=@backend/game-settings.js" \
             -F "supabase-client.js=@backend/supabase-client.js" \
+            -F "shared-game.js=@backend/shared-game.js" \
             -F "settings-page.js=@backend/settings-page.js" \
             -F "face-tracking.js=@backend/face-tracking.js" \
             -F "hand-tracking.js=@backend/hand-tracking.js" \
