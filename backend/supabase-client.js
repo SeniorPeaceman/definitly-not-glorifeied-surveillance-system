@@ -21,7 +21,11 @@ export async function saveSharedGame(gameState) {
   const suppliedPlayers = Array.isArray(gameState.players) ? gameState.players : [];
   const latestPlayers = Array.isArray(latest?.players) ? latest.players : [];
   const playersById = new Map(latestPlayers.map((player) => [player.id, player]));
-  for (const player of suppliedPlayers) playersById.set(player.id, player);
+  for (const player of suppliedPlayers) {
+    if (Number.isInteger(player.id) && Number.isFinite(player.points)) {
+      playersById.set(player.id, player);
+    }
+  }
 
   const { data, error } = await supabase
     .from("game_state")

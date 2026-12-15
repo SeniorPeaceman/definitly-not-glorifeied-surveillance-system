@@ -253,10 +253,10 @@ function updateScoreboard() {
   }
 }
 
-function syncPlayerTimers(now) {
+function syncPlayerTimers(now, forceReset = false) {
   const durationMs = gameSettings.playerTimerSeconds * 1000;
   for (const track of poseTracks.values()) {
-    if (track.timerDurationMs !== durationMs) {
+    if (forceReset || track.timerDurationMs !== durationMs) {
       track.timerDurationMs = durationMs;
       track.timerEndsAt = now + durationMs + track.timerAdjustmentSeconds * 1000;
     }
@@ -450,8 +450,20 @@ function matchPoses(poseLandmarks, now) {
       timerEndsAt: now + (gameSettings.playerTimerSeconds + timerAdjustmentSeconds) * 1000,
     };
     poseTracks.set(newTrack.id, newTrack);
-    ensurePlayerScore(newTrack.id);
+    const playerScore = ensurePlayerScore(newTrack.id);
     saveGame();
+    saveSharedGame({
+      nextPlayerId,
+      players: [playerScore],
+      unassignedScores,
+      rules: gameSettings,
+    }).then((savedRow) => {
+      console.log("New player saved to Supabase:", newPlayerId, savedRow.players);
+      setStatus(`Supabase saved Player ${newPlayerId}.`);
+    }).catch((error) => {
+      console.error("New player Supabase save failed:", error);
+      setStatus(`Player ${newPlayerId} exists locally, but Supabase save failed.`);
+    });
     return newTrack;
   });
 }
@@ -822,7 +834,7 @@ window.addEventListener("storage", (event) => {
       gameSettings.playerTimerSeconds = Number.isFinite(updatedRules.playerTimerSeconds)
         ? Math.max(5, Math.min(3600, updatedRules.playerTimerSeconds))
         : DEFAULT_PLAYER_TIMER_SECONDS;
-      syncPlayerTimers(performance.now());
+      syncPlayerTimers(performance.now(), true);
       saveGame();
       return;
     }
@@ -887,16 +899,7 @@ function applySharedGame(row) {
   }
 
   if (Number.isInteger(row.next_player_id)) nextPlayerId = row.next_player_id;
-  if (Array.isArray(row.players)) {
-    const remotePlayerIds = new Set(row.players
-      .filter((score) => Number.isInteger(score.id))
-      .map((score) => score.id));
-    for (const id of playerScores.keys()) {
-      if (!remotePlayerIds.has(id)) {
-        playerScores.delete(id);
-        poseTracks.delete(id);
-      }
-    }
+  if (Array.isArray(row.players) && row.players.length > 0) {
     for (const score of row.players) {
       if (!Number.isInteger(score.id) || !Number.isFinite(score.points)) continue;
       playerScores.set(score.id, {
