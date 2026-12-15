@@ -30,7 +30,7 @@ export async function saveSharedGame(gameState) {
   if (error) throw error;
 }
 
-export function subscribeSharedGame(onUpdate) {
+export function subscribeSharedGame(onUpdate, onStatus) {
   return supabase
     .channel("game-state-main")
     .on("postgres_changes", {
@@ -41,5 +41,7 @@ export function subscribeSharedGame(onUpdate) {
     }, ({ new: updatedRow }) => {
       if (updatedRow) onUpdate(updatedRow);
     })
-    .subscribe();
+    .subscribe((status, error) => {
+      onStatus?.(status, error);
+    });
 }

@@ -13,6 +13,8 @@ import {
 } from "./supabase-client.js";
 
 const settingsStatus = document.querySelector("#settings-status");
+const supabaseStatus = document.querySelector("#supabase-status");
+const refreshPlayersButton = document.querySelector("#refresh-players-button");
 const playerList = document.querySelector("#player-list");
 const timerMinutesInput = document.querySelector("#player-timer-minutes");
 const timerSecondsInput = document.querySelector("#player-timer-seconds");
@@ -140,6 +142,7 @@ async function refreshPlayers() {
   let storedGame = readStoredGame();
   try {
     const sharedGame = await loadSharedGame();
+    supabaseStatus.value = "Supabase connected.";
     if (sharedGame) {
       storedGame = {
         nextPlayerId: sharedGame.next_player_id,
@@ -160,8 +163,10 @@ async function refreshPlayers() {
         }
       }
     }
-  } catch {
+  } catch (error) {
+    console.error("Supabase player load failed:", error);
     settingsStatus.textContent = "Showing browser-local players; Supabase could not be reached.";
+    supabaseStatus.value = `Supabase error: ${error.message}`;
   }
   const savedPlayers = storedGame.playerScores ?? storedGame.faceScores ?? storedGame.players ?? [];
   if (!Array.isArray(savedPlayers)) {
@@ -271,6 +276,7 @@ manualSecondsInput.addEventListener("input", () => {
   }
 });
 
+refreshPlayersButton.addEventListener("click", refreshPlayers);
 playerUpdatesChannel?.addEventListener("message", refreshPlayers);
 window.addEventListener("focus", refreshPlayers);
 document.addEventListener("visibilitychange", () => {
@@ -303,7 +309,14 @@ window.addEventListener("storage", (event) => {
 
 updateTimerOutput();
 refreshPlayers();
-subscribeSharedGame((row) => {
-  if (row) refreshPlayers();
-});
+subscribeSharedGame(
+  (row) => {
+    if (row) refreshPlayers();
+  },
+  (status, error) => {
+    supabaseStatus.value = status === "SUBSCRIBED"
+      ? "Supabase connected and live."
+      : `Supabase realtime: ${status}${error ? ` (${error.message})` : ""}`;
+  },
+);
 window.setInterval(refreshPlayers, 5000);

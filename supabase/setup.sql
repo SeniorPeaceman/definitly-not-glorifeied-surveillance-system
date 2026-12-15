@@ -9,6 +9,9 @@ create table if not exists public.game_state (
 
 alter table public.game_state enable row level security;
 
+grant usage on schema public to anon, authenticated;
+grant select, insert, update on table public.game_state to anon, authenticated;
+
 drop policy if exists "Public game state read" on public.game_state;
 drop policy if exists "Public game state insert" on public.game_state;
 drop policy if exists "Public game state update" on public.game_state;
