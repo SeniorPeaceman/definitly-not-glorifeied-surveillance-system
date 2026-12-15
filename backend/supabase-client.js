@@ -17,17 +17,30 @@ export async function loadSharedGame() {
 }
 
 export async function saveSharedGame(gameState) {
-  const { error } = await supabase
+  const latest = await loadSharedGame().catch(() => null);
+  const suppliedPlayers = Array.isArray(gameState.players) ? gameState.players : [];
+  const latestPlayers = Array.isArray(latest?.players) ? latest.players : [];
+  const playersById = new Map(latestPlayers.map((player) => [player.id, player]));
+  for (const player of suppliedPlayers) playersById.set(player.id, player);
+
+  const { data, error } = await supabase
     .from("game_state")
     .upsert({
       id: SUPABASE_GAME_ID,
-      next_player_id: gameState.nextPlayerId,
-      players: gameState.players,
+      next_player_id: Math.max(gameState.nextPlayerId ?? 1, latest?.next_player_id ?? 1),
+      players: [...playersById.values()],
       unassigned_scores: gameState.unassignedScores,
       rules: gameState.rules,
       updated_at: new Date().toISOString(),
-    }, { onConflict: "id" });
+    }, { onConflict: "id" })
+    .select("id,next_player_id,players,unassigned_scores,rules,updated_at")
+    .single();
   if (error) throw error;
+
+  if (!Array.isArray(data?.players)) {
+    throw new Error("Supabase returned no players array after save.");
+  }
+  return data;
 }
 
 export function subscribeSharedGame(onUpdate, onStatus) {

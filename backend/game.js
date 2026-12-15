@@ -194,6 +194,9 @@ function saveGame() {
       players: savedPlayerScores,
       unassignedScores,
       rules: gameSettings,
+    }).then((savedGameRow) => {
+      playerUpdatesChannel?.postMessage({ type: "players-updated" });
+      setStatus(`Supabase synced ${Array.isArray(savedGameRow.players) ? savedGameRow.players.length : 0} player(s).`);
     }).catch((error) => {
       console.error("Supabase game-state save failed:", error);
       setStatus("Player exists locally, but Supabase could not save it.");
@@ -911,13 +914,13 @@ async function initializeSharedGame() {
   try {
     const sharedGame = await loadSharedGame();
     applySharedGame(sharedGame);
-    await saveSharedGame({
+    const verifiedGame = await saveSharedGame({
       nextPlayerId,
       players: [...playerScores.values()],
       unassignedScores,
       rules: gameSettings,
     });
-    setStatus("Camera ready. Supabase connection established.");
+    setStatus(`Camera ready. Supabase synced ${verifiedGame.players.length} player(s).`);
   } catch (error) {
     console.error("Supabase game-state load failed:", error);
     setStatus("Using browser-local state; Supabase could not be reached.");
