@@ -194,8 +194,9 @@ function saveGame() {
       players: savedPlayerScores,
       unassignedScores,
       rules: gameSettings,
-    }).catch(() => {
-      setStatus("Browser state is active, but Supabase could not be reached.");
+    }).catch((error) => {
+      console.error("Supabase game-state save failed:", error);
+      setStatus("Player exists locally, but Supabase could not save it.");
     });
   } catch {
     setStatus("Browser storage is unavailable; this session's scores will not persist.");
@@ -748,7 +749,7 @@ async function startCamera() {
 
     stopButton.disabled = false;
     lastInferenceAt = 0;
-    timerPersistenceIntervalId = window.setInterval(saveGame, 5000);
+    timerPersistenceIntervalId = window.setInterval(saveGame, 1000);
     setStatus("Camera live. Points and player numbers are saved on this device only.");
     animationFrameId = requestAnimationFrame(detectFrame);
   } catch (error) {
@@ -882,7 +883,7 @@ function applySharedGame(row) {
   }
 
   if (Number.isInteger(row.next_player_id)) nextPlayerId = row.next_player_id;
-  if (Array.isArray(row.players)) {
+  if (Array.isArray(row.players) && (row.players.length > 0 || poseTracks.size === 0)) {
     playerScores.clear();
     for (const score of row.players) {
       if (!Number.isInteger(score.id) || !Number.isFinite(score.points)) continue;
@@ -910,7 +911,15 @@ async function initializeSharedGame() {
   try {
     const sharedGame = await loadSharedGame();
     applySharedGame(sharedGame);
-  } catch {
+    await saveSharedGame({
+      nextPlayerId,
+      players: [...playerScores.values()],
+      unassignedScores,
+      rules: gameSettings,
+    });
+    setStatus("Camera ready. Supabase connection established.");
+  } catch (error) {
+    console.error("Supabase game-state load failed:", error);
     setStatus("Using browser-local state; Supabase could not be reached.");
   }
   subscribeSharedGame(applySharedGame);
