@@ -8,12 +8,8 @@ import {
 } from "./game-settings.js";
 import {
   loadSharedGame,
-  loadSharedPlayers,
   saveSharedGame,
-  saveSharedPlayers,
-  deleteSharedPlayers,
   subscribeSharedGame,
-  subscribeSharedPlayers,
 } from "./supabase-client.js";
 
 const settingsStatus = document.querySelector("#settings-status");
@@ -145,33 +141,12 @@ function renderPlayers(players) {
 async function refreshPlayers() {
   let storedGame = readStoredGame();
   try {
-    const sharedPlayers = await loadSharedPlayers();
-    if (Array.isArray(sharedPlayers)) {
-      supabaseStatus.value = "Supabase player table connected.";
-      storedGame = {
-        ...storedGame,
-        playerScores: sharedPlayers.map((player) => ({
-          id: player.player_id,
-          points: player.seconds_score,
-          timerAdjustmentSeconds: player.timer_adjustment_seconds,
-          timerEndsAtEpochMs: Number.isFinite(player.seconds_remaining)
-            ? Date.now() + player.seconds_remaining * 1000
-            : undefined,
-          actions: player.actions && typeof player.actions === "object" ? player.actions : {},
-        })),
-      };
-    }
-  } catch (error) {
-    console.error("Supabase game_players load failed:", error);
-    supabaseStatus.value = `Supabase players error: ${error.message}`;
-  }
-  try {
     const sharedGame = await loadSharedGame();
     supabaseStatus.value = "Supabase connected.";
     if (sharedGame) {
       storedGame = {
-        ...storedGame,
         nextPlayerId: sharedGame.next_player_id,
+        playerScores: Array.isArray(sharedGame.players) ? sharedGame.players : [],
         unassignedScores: sharedGame.unassigned_scores,
       };
       if (sharedGame.rules && typeof sharedGame.rules === "object") {
@@ -205,12 +180,6 @@ async function refreshPlayers() {
   );
 
   if (activePlayers.length !== savedPlayers.length) {
-    const expiredIds = savedPlayers
-      .filter((player) => Number.isInteger(player.id) && activePlayers.every((active) => active.id !== player.id))
-      .map((player) => player.id);
-    deleteSharedPlayers(expiredIds).catch((error) => {
-      console.error("Supabase expired-player deletion failed:", error);
-    });
     storedGame.playerScores = activePlayers;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(storedGame));
@@ -250,7 +219,6 @@ async function adjustPlayer(playerId) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(storedGame));
     localStorage.removeItem(LEGACY_STORAGE_KEY);
     const latest = await loadSharedGame().catch(() => null);
-    await saveSharedPlayers(players);
     await saveSharedGame({
       nextPlayerId: latest?.next_player_id ?? storedGame.nextPlayerId,
       players,
@@ -341,7 +309,6 @@ window.addEventListener("storage", (event) => {
 
 updateTimerOutput();
 refreshPlayers();
-subscribeSharedPlayers(() => refreshPlayers());
 subscribeSharedGame(
   (row) => {
     if (row) refreshPlayers();

@@ -29,12 +29,8 @@ import {
 } from "./game-settings.js";
 import {
   loadSharedGame,
-  loadSharedPlayers,
   saveSharedGame,
-  saveSharedPlayers,
-  deleteSharedPlayers,
   subscribeSharedGame,
-  subscribeSharedPlayers,
 } from "./supabase-client.js";
 
 // Set model limits, frame cadence, track lifetime, and per-cue repeat cooldown.
@@ -957,8 +953,6 @@ async function initializeSharedGame() {
   try {
     const sharedGame = await loadSharedGame();
     applySharedGame(sharedGame);
-    const sharedPlayers = await loadSharedPlayers();
-    applySharedPlayers(sharedPlayers);
     const verifiedGame = await saveSharedGame({
       nextPlayerId,
       players: [...playerScores.values()],
@@ -971,29 +965,11 @@ async function initializeSharedGame() {
     setStatus("Using browser-local state; Supabase could not be reached.");
   }
   subscribeSharedGame(applySharedGame);
-  subscribeSharedPlayers((payload) => {
-    if (payload.eventType === "DELETE") {
-      const playerId = payload.old?.player_id;
-      if (Number.isInteger(playerId)) {
-        playerScores.delete(playerId);
-        poseTracks.delete(playerId);
-        updateScoreboard();
-      }
-      return;
-    }
-    loadSharedPlayers().then(applySharedPlayers).catch((error) => {
-      console.error("Supabase game_players refresh failed:", error);
-    });
-  });
   if (sharedSyncIntervalId === undefined) {
     sharedSyncIntervalId = window.setInterval(async () => {
       try {
-        const [sharedGame, sharedPlayers] = await Promise.all([
-          loadSharedGame(),
-          loadSharedPlayers(),
-        ]);
+        const sharedGame = await loadSharedGame();
         applySharedGame(sharedGame);
-        applySharedPlayers(sharedPlayers);
       } catch (error) {
         console.error("Supabase game-state polling failed:", error);
       }
