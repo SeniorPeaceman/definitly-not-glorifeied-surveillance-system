@@ -27,11 +27,6 @@ import {
   RULES_STORAGE_KEY,
   STORAGE_KEY,
 } from "./game-settings.js";
-import {
-  getSharedGame,
-  resetSharedGame,
-  upsertSharedPlayer,
-} from "./api-client.js";
 
 // Set model limits, frame cadence, track lifetime, and per-cue repeat cooldown.
 const MAX_FACES = 20;
@@ -133,68 +128,6 @@ try {
   // Keep the saved-game settings as the fallback when browser storage is unavailable.
 }
 const playerScores = new Map(savedGame.playerScores.map((score) => [score.id, score]));
-
-async function loadSharedGame() {
-  try {
-    const sharedGame = await getSharedGame();
-    if (!sharedGame) return;
-
-    if (sharedGame.rules && typeof sharedGame.rules === "object") {
-      for (const cue of CUES) {
-        if (Number.isFinite(sharedGame.rules[cue.id])) {
-          gameSettings[cue.id] = Math.max(0, Math.min(10, sharedGame.rules[cue.id]));
-        }
-      }
-      if (Number.isFinite(sharedGame.rules.playerTimerSeconds)) {
-        gameSettings.playerTimerSeconds = Math.max(5, Math.min(3600, sharedGame.rules.playerTimerSeconds));
-      }
-    }
-
-    if (Array.isArray(sharedGame.players)) {
-      const sharedIds = new Set();
-      for (const score of sharedGame.players) {
-        if (!Number.isInteger(score.id) || !Number.isFinite(score.points)) continue;
-        sharedIds.add(score.id);
-        playerScores.set(score.id, {
-          id: score.id,
-          points: score.points,
-          actions: score.actions && typeof score.actions === "object" ? score.actions : {},
-          timerAdjustmentSeconds: Number.isFinite(score.timerAdjustmentSeconds)
-            ? score.timerAdjustmentSeconds
-            : 0,
-          timerEndsAtEpochMs: Number.isFinite(score.timerEndsAtEpochMs)
-            ? score.timerEndsAtEpochMs
-            : undefined,
-        });
-
-        const track = poseTracks.get(score.id);
-        if (track) {
-          const adjustment = Number.isFinite(score.timerAdjustmentSeconds)
-            ? score.timerAdjustmentSeconds
-            : 0;
-          track.timerAdjustmentSeconds = adjustment;
-          if (Number.isFinite(score.timerEndsAtEpochMs)) {
-            track.timerEndsAt = performance.now() + Math.max(0, score.timerEndsAtEpochMs - Date.now());
-          }
-        }
-      }
-
-      for (const id of playerScores.keys()) {
-        if (!sharedIds.has(id)) playerScores.delete(id);
-      }
-      for (const id of poseTracks.keys()) {
-        if (!sharedIds.has(id)) poseTracks.delete(id);
-      }
-      nextPlayerId = Math.max(nextPlayerId, Number(sharedGame.nextPlayerId) || 1);
-      updateScoreboard();
-      saveGame();
-    }
-  } catch (error) {
-    console.warn("Could not load shared game state:", error);
-  }
-}
-
-loadSharedGame();
 let unassignedScores = savedGame.unassignedScores;
 // Keep active pose tracks in memory; only the scoreboard is persisted.
 let nextPlayerId = savedGame.nextPlayerId;
@@ -250,12 +183,6 @@ function saveGame() {
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(savedData));
     localStorage.removeItem(LEGACY_STORAGE_KEY);
-
-    for (const player of savedPlayerScores) {
-      upsertSharedPlayer(player).catch((error) => {
-        console.warn("Could not sync player to game API:", error);
-      });
-    }
     playerUpdatesChannel?.postMessage({ type: "players-updated" });
   } catch {
     setStatus("Browser storage is unavailable; this session's scores will not persist.");
@@ -808,9 +735,7 @@ async function startCamera() {
 
     stopButton.disabled = false;
     lastInferenceAt = 0;
-    timerPersistenceIntervalId = window.setInterval(() => {
-      loadSharedGame().finally(saveGame);
-    }, 5000);
+    timerPersistenceIntervalId = window.setInterval(saveGame, 5000);
     setStatus("Camera live. Points and player numbers are saved on this device only.");
     animationFrameId = requestAnimationFrame(detectFrame);
   } catch (error) {
@@ -850,9 +775,6 @@ function deleteSavedData() {
     localStorage.removeItem(STORAGE_KEY);
     localStorage.removeItem(LEGACY_STORAGE_KEY);
     localStorage.removeItem(RULES_STORAGE_KEY);
-    resetSharedGame().catch((error) => {
-      console.warn("Could not reset shared game API:", error);
-    });
     storageEnabled = false;
     stopCamera("Saved data deleted. Camera stopped.");
     playerScores.clear();

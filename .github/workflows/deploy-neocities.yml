@@ -24,7 +24,6 @@ jobs:
       - name: Upload site to Neocities
         env:
           NEOCITIES_API_KEY: ${{ secrets.NEOCITIES_API_KEY }}
-          GAME_API_URL: ${{ vars.GAME_API_URL }}
         run: |
           if [ -z "$NEOCITIES_API_KEY" ]; then
             echo "Add NEOCITIES_API_KEY in the repository's Actions secrets."
@@ -32,8 +31,8 @@ jobs:
           fi
 
           deploy_dir="$(mktemp -d)"
-          sed 's#\.\./backend/app\.js#./app.js#' frontend/index.html | sed "s#__GAME_API_URL__#$GAME_API_URL#g" > "$deploy_dir/index.html"
-          sed 's#\.\./backend/settings-page\.js#./settings-page.js#' frontend/settings.html | sed "s#__GAME_API_URL__#$GAME_API_URL#g" > "$deploy_dir/settings.html"
+          sed 's#\.\./backend/app\.js#./app.js#' frontend/index.html > "$deploy_dir/index.html"
+          sed 's#\.\./backend/settings-page\.js#./settings-page.js#' frontend/settings.html > "$deploy_dir/settings.html"
 
           curl --fail-with-body --silent --show-error \
             -H "Authorization: Bearer $NEOCITIES_API_KEY" \
@@ -44,7 +43,6 @@ jobs:
             -F "game.js=@backend/game.js" \
             -F "game-settings.js=@backend/game-settings.js" \
             -F "settings-page.js=@backend/settings-page.js" \
-            -F "api-client.js=@backend/api-client.js" \
             -F "face-tracking.js=@backend/face-tracking.js" \
             -F "hand-tracking.js=@backend/hand-tracking.js" \
             -F "pose-tracking.js=@backend/pose-tracking.js" \
