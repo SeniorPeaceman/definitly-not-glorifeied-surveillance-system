@@ -6,6 +6,57 @@ export const SUPABASE_GAME_ID = "main";
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 
+export async function loadSharedPlayers() {
+  const { data, error } = await supabase
+    .from("game_players")
+    .select("player_id,seconds_remaining,seconds_score,timer_adjustment_seconds,actions,updated_at")
+    .order("player_id", { ascending: true });
+  if (error) throw error;
+  return data ?? [];
+}
+
+export async function saveSharedPlayers(players) {
+  if (!Array.isArray(players) || players.length === 0) return [];
+
+  const rows = players.map((player) => ({
+    player_id: player.id,
+    seconds_remaining: Number.isFinite(player.timerEndsAtEpochMs)
+      ? Math.max(0, Math.ceil((player.timerEndsAtEpochMs - Date.now()) / 1000))
+      : Math.max(0, Number(player.seconds_remaining) || 300),
+    seconds_score: Number(player.points) || 0,
+    timer_adjustment_seconds: Number(player.timerAdjustmentSeconds) || 0,
+    actions: player.actions && typeof player.actions === "object" ? player.actions : {},
+    updated_at: new Date().toISOString(),
+  }));
+
+  const { data, error } = await supabase
+    .from("game_players")
+    .upsert(rows, { onConflict: "player_id" })
+    .select("player_id,seconds_remaining,seconds_score,timer_adjustment_seconds,actions,updated_at");
+  if (error) throw error;
+  return data ?? [];
+}
+
+export async function deleteSharedPlayers(playerIds) {
+  if (!Array.isArray(playerIds) || playerIds.length === 0) return;
+  const { error } = await supabase
+    .from("game_players")
+    .delete()
+    .in("player_id", playerIds);
+  if (error) throw error;
+}
+
+export function subscribeSharedPlayers(onUpdate, onStatus) {
+  return supabase
+    .channel("game-players-main")
+    .on("postgres_changes", {
+      event: "*",
+      schema: "public",
+      table: "game_players",
+    }, (payload) => onUpdate(payload))
+    .subscribe((status, error) => onStatus?.(status, error));
+}
+
 export async function loadSharedGame() {
   const { data, error } = await supabase
     .from("game_state")
@@ -37,6 +88,9 @@ export async function saveSharedGame(gameState) {
     .single();
   if (error) throw error;
 
+  if (Array.isArray(gameState.players)) {
+    await saveSharedPlayers(gameState.players);
+  }
   if (!Array.isArray(data?.players)) {
     throw new Error("Supabase returned no players array after save.");
   }

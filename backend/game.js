@@ -29,8 +29,12 @@ import {
 } from "./game-settings.js";
 import {
   loadSharedGame,
+  loadSharedPlayers,
   saveSharedGame,
+  saveSharedPlayers,
+  deleteSharedPlayers,
   subscribeSharedGame,
+  subscribeSharedPlayers,
 } from "./supabase-client.js";
 
 // Set model limits, frame cadence, track lifetime, and per-cue repeat cooldown.
@@ -919,10 +923,42 @@ function applySharedGame(row) {
   updateScoreboard();
 }
 
+function applySharedPlayers(players) {
+  if (!Array.isArray(players)) return;
+
+  const remoteIds = new Set(players.map((player) => player.player_id));
+  for (const id of playerScores.keys()) {
+    if (!remoteIds.has(id)) {
+      playerScores.delete(id);
+      poseTracks.delete(id);
+    }
+  }
+
+  for (const player of players) {
+    const existing = playerScores.get(player.player_id);
+    playerScores.set(player.player_id, {
+      id: player.player_id,
+      points: player.seconds_score,
+      timerAdjustmentSeconds: player.timer_adjustment_seconds,
+      timerEndsAtEpochMs: Date.now() + player.seconds_remaining * 1000,
+      actions: player.actions && typeof player.actions === "object" ? player.actions : existing?.actions ?? {},
+    });
+
+    const track = poseTracks.get(player.player_id);
+    if (track) {
+      track.timerAdjustmentSeconds = player.timer_adjustment_seconds;
+      track.timerEndsAt = performance.now() + player.seconds_remaining * 1000;
+    }
+  }
+  updateScoreboard();
+}
+
 async function initializeSharedGame() {
   try {
     const sharedGame = await loadSharedGame();
     applySharedGame(sharedGame);
+    const sharedPlayers = await loadSharedPlayers();
+    applySharedPlayers(sharedPlayers);
     const verifiedGame = await saveSharedGame({
       nextPlayerId,
       players: [...playerScores.values()],
@@ -935,11 +971,29 @@ async function initializeSharedGame() {
     setStatus("Using browser-local state; Supabase could not be reached.");
   }
   subscribeSharedGame(applySharedGame);
+  subscribeSharedPlayers((payload) => {
+    if (payload.eventType === "DELETE") {
+      const playerId = payload.old?.player_id;
+      if (Number.isInteger(playerId)) {
+        playerScores.delete(playerId);
+        poseTracks.delete(playerId);
+        updateScoreboard();
+      }
+      return;
+    }
+    loadSharedPlayers().then(applySharedPlayers).catch((error) => {
+      console.error("Supabase game_players refresh failed:", error);
+    });
+  });
   if (sharedSyncIntervalId === undefined) {
     sharedSyncIntervalId = window.setInterval(async () => {
       try {
-        const sharedGame = await loadSharedGame();
+        const [sharedGame, sharedPlayers] = await Promise.all([
+          loadSharedGame(),
+          loadSharedPlayers(),
+        ]);
         applySharedGame(sharedGame);
+        applySharedPlayers(sharedPlayers);
       } catch (error) {
         console.error("Supabase game-state polling failed:", error);
       }
