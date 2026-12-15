@@ -6,6 +6,12 @@ import {
   RULES_STORAGE_KEY,
   STORAGE_KEY,
 } from "./game-settings.js";
+import {
+  adjustSharedPlayer,
+  deleteExpiredSharedPlayers,
+  getSharedGame,
+  saveSharedRules,
+} from "./api-client.js";
 
 const settingsStatus = document.querySelector("#settings-status");
 const playerList = document.querySelector("#player-list");
@@ -75,7 +81,10 @@ function saveSettings() {
 
   try {
     localStorage.setItem(RULES_STORAGE_KEY, JSON.stringify(settings));
-    settingsStatus.textContent = "Global rules saved for this browser.";
+    saveSharedRules(settings).catch((error) => {
+      console.warn("Could not save global rules to game API:", error);
+    });
+    settingsStatus.textContent = "Global rules saved for this browser and shared game API.";
   } catch {
     settingsStatus.textContent = "Browser storage is unavailable; settings will not persist.";
   }
@@ -124,8 +133,32 @@ function renderPlayers(players) {
   }
 }
 
-function refreshPlayers() {
-  const storedGame = readStoredGame();
+async function refreshPlayers() {
+  let storedGame = readStoredGame();
+  try {
+    await deleteExpiredSharedPlayers();
+    const sharedGame = await getSharedGame();
+    if (sharedGame) {
+      storedGame = sharedGame;
+      if (sharedGame.rules && typeof sharedGame.rules === "object") {
+        const timerSeconds = Number.isFinite(sharedGame.rules.playerTimerSeconds)
+          ? clamp(sharedGame.rules.playerTimerSeconds, 5, 3600)
+          : DEFAULT_PLAYER_TIMER_SECONDS;
+        timerMinutesInput.value = String(Math.floor(timerSeconds / 60));
+        timerSecondsInput.value = String(timerSeconds % 60);
+        updateTimerOutput();
+
+        for (const cue of CUES) {
+          const points = sharedGame.rules[cue.id];
+          const input = document.querySelector(`#${cue.input}`);
+          input.value = String(Number.isFinite(points) ? clamp(points, 0, 10) : cue.defaultPoints);
+          document.querySelector(`#${cue.input}-value`).value = `+${input.value}s`;
+        }
+      }
+    }
+  } catch (error) {
+    console.warn("Could not refresh players from game API:", error);
+  }
   const savedPlayers = storedGame.playerScores ?? storedGame.faceScores ?? storedGame.players ?? [];
   if (!Array.isArray(savedPlayers)) {
     renderPlayers([]);
@@ -150,7 +183,7 @@ function refreshPlayers() {
   renderPlayers(activePlayers);
 }
 
-function adjustPlayer(playerId) {
+async function adjustPlayer(playerId) {
   const storedGame = readStoredGame();
   const players = storedGame.playerScores ?? storedGame.faceScores ?? storedGame.players ?? [];
   if (!players.some((player) => player.id === playerId)) return;
@@ -170,8 +203,9 @@ function adjustPlayer(playerId) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(storedGame));
     localStorage.removeItem(LEGACY_STORAGE_KEY);
+    await adjustSharedPlayer(playerId, amount);
     settingsStatus.textContent = `Player ${playerId} gains ${amount}s; every other player loses ${amount}s.`;
-    refreshPlayers();
+    await refreshPlayers();
   } catch {
     settingsStatus.textContent = "Browser storage is unavailable; player changes will not persist.";
   }
