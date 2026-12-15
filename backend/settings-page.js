@@ -319,4 +319,4 @@ subscribeSharedGame(
       : `Supabase realtime: ${status}${error ? ` (${error.message})` : ""}`;
   },
 );
-window.setInterval(refreshPlayers, 5000);
+window.setInterval(refreshPlayers, 1000);

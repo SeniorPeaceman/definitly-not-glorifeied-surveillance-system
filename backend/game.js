@@ -143,6 +143,7 @@ let poseLandmarker;
 let cameraStream;
 let animationFrameId;
 let timerPersistenceIntervalId;
+let sharedSyncIntervalId;
 let lastInferenceAt = 0;
 const poseTracks = new Map();
 const playerUpdatesChannel = typeof BroadcastChannel === "function"
@@ -886,8 +887,16 @@ function applySharedGame(row) {
   }
 
   if (Number.isInteger(row.next_player_id)) nextPlayerId = row.next_player_id;
-  if (Array.isArray(row.players) && (row.players.length > 0 || poseTracks.size === 0)) {
-    playerScores.clear();
+  if (Array.isArray(row.players)) {
+    const remotePlayerIds = new Set(row.players
+      .filter((score) => Number.isInteger(score.id))
+      .map((score) => score.id));
+    for (const id of playerScores.keys()) {
+      if (!remotePlayerIds.has(id)) {
+        playerScores.delete(id);
+        poseTracks.delete(id);
+      }
+    }
     for (const score of row.players) {
       if (!Number.isInteger(score.id) || !Number.isFinite(score.points)) continue;
       playerScores.set(score.id, {
@@ -926,6 +935,16 @@ async function initializeSharedGame() {
     setStatus("Using browser-local state; Supabase could not be reached.");
   }
   subscribeSharedGame(applySharedGame);
+  if (sharedSyncIntervalId === undefined) {
+    sharedSyncIntervalId = window.setInterval(async () => {
+      try {
+        const sharedGame = await loadSharedGame();
+        applySharedGame(sharedGame);
+      } catch (error) {
+        console.error("Supabase game-state polling failed:", error);
+      }
+    }, 1000);
+  }
 }
 
 updateScoreboard();
