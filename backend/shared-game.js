@@ -17,41 +17,32 @@ export function createEmptyGameState() {
 
 export async function readSharedGameState() {
   const row = await loadSharedGame();
-  if (!row) return createEmptyGameState();
+  if (!row) return null;
 
   return {
-    nextPlayerId: Number.isInteger(row.next_player_id) ? row.next_player_id : 1,
+    nextPlayerId: Number.isInteger(row.nextPlayerId) ? row.nextPlayerId : 1,
     players: Array.isArray(row.players) ? row.players : [],
-    unassignedScores: Array.isArray(row.unassigned_scores) ? row.unassigned_scores : [],
+    unassignedScores: Array.isArray(row.unassignedScores) ? row.unassignedScores : [],
     rules: row.rules && typeof row.rules === "object" ? row.rules : {},
   };
 }
 
 export async function writeSharedGameState(gameState) {
-  const latest = await readSharedGameState().catch(() => createEmptyGameState());
-  const suppliedPlayers = Array.isArray(gameState.players) ? gameState.players : [];
-  const playersById = new Map(latest.players.map((player) => [player.id, player]));
-  for (const player of suppliedPlayers) {
-    if (Number.isInteger(player.id) && Number.isFinite(player.points)) {
-      playersById.set(player.id, player);
-    }
-  }
-
-  return saveSharedGame({
-    nextPlayerId: Math.max(gameState.nextPlayerId ?? 1, latest.nextPlayerId ?? 1),
-    players: [...playersById.values()],
-    unassignedScores: Array.isArray(gameState.unassignedScores) ? gameState.unassignedScores : [],
-    rules: gameState.rules && typeof gameState.rules === "object" ? gameState.rules : {},
-  });
+  const changes = {};
+  if (Number.isInteger(gameState.nextPlayerId)) changes.nextPlayerId = gameState.nextPlayerId;
+  if (Array.isArray(gameState.players)) changes.players = gameState.players;
+  if (Array.isArray(gameState.unassignedScores)) changes.unassignedScores = gameState.unassignedScores;
+  if (gameState.rules && typeof gameState.rules === "object") changes.rules = gameState.rules;
+  return saveSharedGame(changes);
 }
 
 export function subscribeToSharedGameState(onUpdate, onStatus) {
   return subscribeSharedGame((row) => {
     if (!row) return;
     onUpdate({
-      nextPlayerId: Number.isInteger(row.next_player_id) ? row.next_player_id : 1,
+      nextPlayerId: Number.isInteger(row.nextPlayerId) ? row.nextPlayerId : 1,
       players: Array.isArray(row.players) ? row.players : [],
-      unassignedScores: Array.isArray(row.unassigned_scores) ? row.unassigned_scores : [],
+      unassignedScores: Array.isArray(row.unassignedScores) ? row.unassignedScores : [],
       rules: row.rules && typeof row.rules === "object" ? row.rules : {},
     });
   }, onStatus);

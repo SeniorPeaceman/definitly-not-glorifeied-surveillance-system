@@ -143,7 +143,9 @@ let poseLandmarker;
 let cameraStream;
 let animationFrameId;
 let timerPersistenceIntervalId;
-let sharedSyncIntervalId;
+let lastSharedSaveAt = 0;
+let sharedSaveTimeoutId;
+let pendingSharedGameState;
 let lastInferenceAt = 0;
 const poseTracks = new Map();
 const playerUpdatesChannel = typeof BroadcastChannel === "function"
@@ -169,6 +171,34 @@ function setStatus(message) {
   if (statusElement) statusElement.textContent = message;
 }
 
+function queueSharedGameSave(gameState) {
+  pendingSharedGameState = gameState;
+  window.clearTimeout(sharedSaveTimeoutId);
+  const delay = Math.max(0, 1200 - (Date.now() - lastSharedSaveAt));
+  sharedSaveTimeoutId = window.setTimeout(() => {
+    const latestState = pendingSharedGameState;
+    pendingSharedGameState = undefined;
+    lastSharedSaveAt = Date.now();
+    writeSharedGameState(latestState)
+      .then(() => playerUpdatesChannel?.postMessage({ type: "players-updated" }))
+      .catch((error) => {
+        console.error("Supabase game-state save failed:", error);
+        setStatus("Player data is local, but Supabase could not save it.");
+      });
+  }, delay);
+}
+
+function flushSharedGameSave() {
+  window.clearTimeout(sharedSaveTimeoutId);
+  if (!pendingSharedGameState) return;
+  const latestState = pendingSharedGameState;
+  pendingSharedGameState = undefined;
+  lastSharedSaveAt = Date.now();
+  writeSharedGameState(latestState).catch((error) => {
+    console.error("Supabase final game-state save failed:", error);
+  });
+}
+
 // Persist the scoreboard and cue settings unless the user deleted saved data this session.
 function saveGame() {
   if (!storageEnabled) return;
@@ -190,18 +220,7 @@ function saveGame() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(savedData));
     localStorage.removeItem(LEGACY_STORAGE_KEY);
     playerUpdatesChannel?.postMessage({ type: "players-updated" });
-    writeSharedGameState({
-      nextPlayerId,
-      players: savedPlayerScores,
-      unassignedScores,
-      rules: gameSettings,
-    }).then((savedGameRow) => {
-      playerUpdatesChannel?.postMessage({ type: "players-updated" });
-      setStatus(`Supabase synced ${Array.isArray(savedGameRow.players) ? savedGameRow.players.length : 0} player(s).`);
-    }).catch((error) => {
-      console.error("Supabase game-state save failed:", error);
-      setStatus("Player exists locally, but Supabase could not save it.");
-    });
+    queueSharedGameSave({ nextPlayerId, players: savedPlayerScores, unassignedScores });
   } catch {
     setStatus("Browser storage is unavailable; this session's scores will not persist.");
   }
@@ -450,20 +469,8 @@ function matchPoses(poseLandmarks, now) {
       timerEndsAt: now + (gameSettings.playerTimerSeconds + timerAdjustmentSeconds) * 1000,
     };
     poseTracks.set(newTrack.id, newTrack);
-    const playerScore = ensurePlayerScore(newTrack.id);
+    ensurePlayerScore(newTrack.id);
     saveGame();
-    writeSharedGameState({
-      nextPlayerId,
-      players: [...playerScores.values()],
-      unassignedScores,
-      rules: gameSettings,
-    }).then((savedRow) => {
-      console.log("New player saved to Supabase:", newPlayerId, savedRow.players);
-      setStatus(`Supabase saved Player ${newPlayerId}.`);
-    }).catch((error) => {
-      console.error("New player Supabase save failed:", error);
-      setStatus(`Player ${newPlayerId} exists locally, but Supabase save failed.`);
-    });
     return newTrack;
   });
 }
@@ -802,6 +809,8 @@ function stopCamera(message = "Camera off. Scores stay saved on this device.") {
 // Delete stored game data and clear the session so the old scoreboard cannot reappear.
 function deleteSavedData() {
   try {
+    window.clearTimeout(sharedSaveTimeoutId);
+    pendingSharedGameState = undefined;
     localStorage.removeItem(STORAGE_KEY);
     localStorage.removeItem(LEGACY_STORAGE_KEY);
     localStorage.removeItem(RULES_STORAGE_KEY);
@@ -880,7 +889,10 @@ window.addEventListener("storage", (event) => {
 startButton.addEventListener("click", startCamera);
 stopButton.addEventListener("click", () => stopCamera());
 deleteSavedDataButton.addEventListener("click", deleteSavedData);
-window.addEventListener("pagehide", () => stopCamera("Camera closed."));
+window.addEventListener("pagehide", () => {
+  stopCamera("Camera closed.");
+  flushSharedGameSave();
+});
 
 function applySharedGame(row) {
   if (!row) return;
@@ -899,7 +911,16 @@ function applySharedGame(row) {
   }
 
   if (Number.isInteger(row.nextPlayerId)) nextPlayerId = row.nextPlayerId;
-  if (Array.isArray(row.players) && row.players.length > 0) {
+  if (Array.isArray(row.players)) {
+    const remoteIds = new Set(row.players
+      .filter((score) => Number.isInteger(score.id) && Number.isFinite(score.points))
+      .map((score) => score.id));
+    for (const id of playerScores.keys()) {
+      if (!remoteIds.has(id)) {
+        playerScores.delete(id);
+        poseTracks.delete(id);
+      }
+    }
     for (const score of row.players) {
       if (!Number.isInteger(score.id) || !Number.isFinite(score.points)) continue;
       playerScores.set(score.id, {
@@ -955,29 +976,34 @@ function applySharedPlayers(players) {
 async function initializeSharedGame() {
   try {
     const sharedGame = await readSharedGameState();
-    applySharedGame(sharedGame);
-    const verifiedGame = await writeSharedGameState({
-      nextPlayerId,
-      players: [...playerScores.values()],
-      unassignedScores,
-      rules: gameSettings,
-    });
-    setStatus(`Camera ready. Supabase synced ${verifiedGame.players.length} player(s).`);
+    if (sharedGame) {
+      applySharedGame(sharedGame);
+      setStatus(`Camera ready. Supabase has ${sharedGame.players.length} player(s).`);
+    } else {
+      await writeSharedGameState({
+        nextPlayerId,
+        players: [...playerScores.values()],
+        unassignedScores,
+        rules: gameSettings,
+      });
+      setStatus("Camera ready. Shared game initialized in Supabase.");
+    }
   } catch (error) {
     console.error("Supabase game-state load failed:", error);
     setStatus("Using browser-local state; Supabase could not be reached.");
   }
-  subscribeToSharedGameState(applySharedGame);
-  if (sharedSyncIntervalId === undefined) {
-    sharedSyncIntervalId = window.setInterval(async () => {
-      try {
-        const sharedGame = await readSharedGameState();
-        applySharedGame(sharedGame);
-      } catch (error) {
-        console.error("Supabase game-state polling failed:", error);
-      }
-    }, 1000);
-  }
+  subscribeToSharedGameState(applySharedGame, (status, error) => {
+    if (status === "SUBSCRIBED") {
+      setStatus("Camera ready. Supabase live sync connected.");
+      readSharedGameState().then(applySharedGame).catch((loadError) => {
+        console.error("Supabase initial realtime refresh failed:", loadError);
+      });
+    }
+    else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+      console.error("Supabase realtime connection failed:", error);
+      setStatus("Supabase live sync disconnected; local camera tracking continues.");
+    }
+  });
 }
 
 updateScoreboard();

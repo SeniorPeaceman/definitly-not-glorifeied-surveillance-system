@@ -1,5 +1,3 @@
-drop table if exists public.game_players cascade;
-
 create table if not exists public.game_state (
   id text primary key,
   next_player_id integer not null default 1,
@@ -9,14 +7,22 @@ create table if not exists public.game_state (
   updated_at timestamptz not null default now()
 );
 
+alter table public.game_state
+  add column if not exists next_player_id integer not null default 1,
+  add column if not exists players jsonb not null default '[]'::jsonb,
+  add column if not exists unassigned_scores jsonb not null default '[]'::jsonb,
+  add column if not exists rules jsonb not null default '{}'::jsonb,
+  add column if not exists updated_at timestamptz not null default now();
+
 alter table public.game_state enable row level security;
 
 grant usage on schema public to anon, authenticated;
-grant select, insert, update, delete on table public.game_state to anon, authenticated;
+grant select, insert, update on table public.game_state to anon, authenticated;
 
 drop policy if exists "Public game state read" on public.game_state;
 drop policy if exists "Public game state insert" on public.game_state;
 drop policy if exists "Public game state update" on public.game_state;
+drop policy if exists "Public game state delete" on public.game_state;
 
 create policy "Public game state read"
   on public.game_state

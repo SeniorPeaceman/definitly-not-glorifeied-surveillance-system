@@ -16,6 +16,8 @@ const settingsStatus = document.querySelector("#settings-status");
 const supabaseStatus = document.querySelector("#supabase-status");
 const refreshPlayersButton = document.querySelector("#refresh-players-button");
 const playerList = document.querySelector("#player-list");
+let visiblePlayers = [];
+let settingsSaveTimeout;
 const timerMinutesInput = document.querySelector("#player-timer-minutes");
 const timerSecondsInput = document.querySelector("#player-timer-seconds");
 const manualSecondsInput = document.querySelector("#manual-seconds");
@@ -70,7 +72,12 @@ function normalizeTimerInputs() {
   updateTimerOutput();
 }
 
-async function saveSettings() {
+function saveSettings() {
+  window.clearTimeout(settingsSaveTimeout);
+  settingsSaveTimeout = window.setTimeout(saveSettingsNow, 180);
+}
+
+async function saveSettingsNow() {
   const settings = {
     ...readGlobalRules(),
     playerTimerSeconds: getTimerSeconds(),
@@ -82,13 +89,7 @@ async function saveSettings() {
 
   try {
     localStorage.setItem(RULES_STORAGE_KEY, JSON.stringify(settings));
-    const latest = await readSharedGameState().catch(() => null);
-    await writeSharedGameState({
-      nextPlayerId: latest?.nextPlayerId ?? readStoredGame().nextPlayerId,
-      players: latest?.players ?? readStoredGame().playerScores ?? [],
-      unassignedScores: latest?.unassignedScores ?? readStoredGame().unassignedScores ?? [],
-      rules: settings,
-    });
+    await writeSharedGameState({ rules: settings });
     settingsStatus.textContent = "Global rules saved.";
   } catch {
     settingsStatus.textContent = "Rules saved locally, but Supabase could not be reached.";
@@ -178,6 +179,7 @@ async function refreshPlayers() {
   const activePlayers = savedPlayers.filter((player) =>
     !Number.isFinite(player.timerEndsAtEpochMs) || player.timerEndsAtEpochMs > now,
   );
+  visiblePlayers = activePlayers;
 
   if (activePlayers.length !== savedPlayers.length) {
     storedGame.playerScores = activePlayers;
@@ -218,13 +220,7 @@ async function adjustPlayer(playerId) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(storedGame));
     localStorage.removeItem(LEGACY_STORAGE_KEY);
-    const latest = await readSharedGameState().catch(() => null);
-    await writeSharedGameState({
-      nextPlayerId: latest?.nextPlayerId ?? storedGame.nextPlayerId,
-      players,
-      unassignedScores: latest?.unassignedScores ?? storedGame.unassignedScores ?? [],
-      rules: latest?.rules ?? { ...readGlobalRules() },
-    });
+    await writeSharedGameState({ players });
     settingsStatus.textContent = `Player ${playerId} gains ${amount}s; every other player loses ${amount}s.`;
     refreshPlayers();
   } catch {
@@ -317,6 +313,12 @@ subscribeToSharedGameState(
     supabaseStatus.value = status === "SUBSCRIBED"
       ? "Supabase connected and live."
       : `Supabase realtime: ${status}${error ? ` (${error.message})` : ""}`;
+    if (status === "SUBSCRIBED") refreshPlayers();
   },
 );
-window.setInterval(refreshPlayers, 1000);
+window.setInterval(() => {
+  visiblePlayers = visiblePlayers.filter((player) =>
+    !Number.isFinite(player.timerEndsAtEpochMs) || player.timerEndsAtEpochMs > Date.now(),
+  );
+  renderPlayers(visiblePlayers);
+}, 1000);
