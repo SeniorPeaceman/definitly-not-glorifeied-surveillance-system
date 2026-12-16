@@ -450,7 +450,11 @@ function matchPoses(poseLandmarks, now) {
     }
 
     const newPlayerId = nextPlayerId++;
-    const timerAdjustmentSeconds = playerScores.get(newPlayerId)?.timerAdjustmentSeconds ?? 0;
+    const savedScore = playerScores.get(newPlayerId);
+    const timerAdjustmentSeconds = savedScore?.timerAdjustmentSeconds ?? 0;
+    const savedRemainingMs = Number.isFinite(savedScore?.timerEndsAtEpochMs)
+      ? Math.max(0, savedScore.timerEndsAtEpochMs - Date.now())
+      : undefined;
     const newTrack = {
       id: newPlayerId,
       ...bounds,
@@ -466,7 +470,7 @@ function matchPoses(poseLandmarks, now) {
       lastAwardAt: new Map(),
       timerDurationMs: gameSettings.playerTimerSeconds * 1000,
       timerAdjustmentSeconds,
-      timerEndsAt: now + (gameSettings.playerTimerSeconds + timerAdjustmentSeconds) * 1000,
+      timerEndsAt: now + (savedRemainingMs ?? Math.max(0, gameSettings.playerTimerSeconds + timerAdjustmentSeconds) * 1000),
     };
     poseTracks.set(newTrack.id, newTrack);
     ensurePlayerScore(newTrack.id);
@@ -484,7 +488,10 @@ function matchFacesToPlayers(faceLandmarks, poseLandmarks, tracks) {
     const poseCosts = poseLandmarks.map((pose, index) => {
       const head = poseHead(pose);
       if (!head || !tracks[index]) return invalidCost;
-      const distance = Math.hypot(bounds.centerX - head.x, bounds.centerY - head.y);
+      const horizontalGap = Math.max(bounds.left - head.x, 0, head.x - bounds.right);
+      const verticalGap = Math.max(bounds.top - head.y, 0, head.y - bounds.bottom);
+      const distance = Math.hypot(horizontalGap, verticalGap)
+        + Math.hypot(bounds.centerX - head.x, bounds.centerY - head.y) * 0.1;
       return distance < maxDistance ? distance : invalidCost;
     });
     return [...poseCosts, ...new Array(faceLandmarks.length).fill(maxDistance)];
@@ -923,13 +930,23 @@ function applySharedGame(row) {
     }
     for (const score of row.players) {
       if (!Number.isInteger(score.id) || !Number.isFinite(score.points)) continue;
+      const previousScore = playerScores.get(score.id);
+      const previousAdjustment = previousScore?.timerAdjustmentSeconds ?? 0;
+      const timerAdjustmentSeconds = Number.isFinite(score.timerAdjustmentSeconds)
+        ? score.timerAdjustmentSeconds
+        : 0;
+      const track = poseTracks.get(score.id);
+      if (track && timerAdjustmentSeconds !== previousAdjustment) {
+        track.timerAdjustmentSeconds = timerAdjustmentSeconds;
+        track.timerEndsAt = Number.isFinite(score.timerEndsAtEpochMs)
+          ? performance.now() + Math.max(0, score.timerEndsAtEpochMs - Date.now())
+          : track.timerEndsAt + (timerAdjustmentSeconds - previousAdjustment) * 1000;
+      }
       playerScores.set(score.id, {
         id: score.id,
         points: score.points,
         actions: score.actions && typeof score.actions === "object" ? score.actions : {},
-        timerAdjustmentSeconds: Number.isFinite(score.timerAdjustmentSeconds)
-          ? score.timerAdjustmentSeconds
-          : 0,
+        timerAdjustmentSeconds,
         timerEndsAtEpochMs: Number.isFinite(score.timerEndsAtEpochMs)
           ? score.timerEndsAtEpochMs
           : undefined,
