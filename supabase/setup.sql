@@ -4,6 +4,7 @@ create table if not exists public.game_state (
   players jsonb not null default '[]'::jsonb,
   unassigned_scores jsonb not null default '[]'::jsonb,
   rules jsonb not null default '{}'::jsonb,
+  quests jsonb not null default '{"global":null,"players":[]}'::jsonb,
   updated_at timestamptz not null default now()
 );
 
@@ -12,6 +13,7 @@ alter table public.game_state
   add column if not exists players jsonb not null default '[]'::jsonb,
   add column if not exists unassigned_scores jsonb not null default '[]'::jsonb,
   add column if not exists rules jsonb not null default '{}'::jsonb,
+  add column if not exists quests jsonb not null default '{"global":null,"players":[]}'::jsonb,
   add column if not exists updated_at timestamptz not null default now();
 
 alter table public.game_state enable row level security;
@@ -57,3 +59,4 @@ begin
   end if;
 end
 $$;
+Y

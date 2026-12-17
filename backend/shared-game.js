@@ -12,6 +12,7 @@ export function createEmptyGameState() {
     players: [],
     unassignedScores: [],
     rules: {},
+    quests: { global: null, players: [] },
   };
 }
 
@@ -24,6 +25,7 @@ export async function readSharedGameState() {
     players: Array.isArray(row.players) ? row.players : [],
     unassignedScores: Array.isArray(row.unassignedScores) ? row.unassignedScores : [],
     rules: row.rules && typeof row.rules === "object" ? row.rules : {},
+    quests: row.quests && typeof row.quests === "object" ? row.quests : { global: null, players: [] },
   };
 }
 
@@ -33,6 +35,7 @@ export async function writeSharedGameState(gameState) {
   if (Array.isArray(gameState.players)) changes.players = gameState.players;
   if (Array.isArray(gameState.unassignedScores)) changes.unassignedScores = gameState.unassignedScores;
   if (gameState.rules && typeof gameState.rules === "object") changes.rules = gameState.rules;
+  if (gameState.quests && typeof gameState.quests === "object") changes.quests = gameState.quests;
   return saveSharedGame(changes);
 }
 
@@ -44,6 +47,7 @@ export function subscribeToSharedGameState(onUpdate, onStatus) {
       players: Array.isArray(row.players) ? row.players : [],
       unassignedScores: Array.isArray(row.unassignedScores) ? row.unassignedScores : [],
       rules: row.rules && typeof row.rules === "object" ? row.rules : {},
+      quests: row.quests && typeof row.quests === "object" ? row.quests : { global: null, players: [] },
     });
   }, onStatus);
 }

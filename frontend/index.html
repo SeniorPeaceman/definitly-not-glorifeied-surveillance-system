@@ -33,6 +33,15 @@
         <p>Poses: <output id="pose-count">0</output></p>
       </section>
 
+      <section id="quest-section" aria-labelledby="quest-heading">
+        <h2 id="quest-heading">Current quests</h2>
+        <div id="quest-list" class="quest-list">
+          <p class="empty-state">Waiting for players and quests…</p>
+        </div>
+      </section>
+
+      <div id="zero-time-alert" class="zero-time-alert" role="alert" aria-live="assertive" hidden></div>
+
       <!-- Show the current scoreboard and remove its persistent browser copy. -->
       <section>
         <h2>Scores</h2>

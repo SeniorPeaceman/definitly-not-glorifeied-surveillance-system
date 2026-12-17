@@ -5,7 +5,7 @@ export const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_YjVZKF90AAAZQst-kdOKHw_h
 export const SUPABASE_GAME_ID = "main";
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
-const GAME_COLUMNS = "id,next_player_id,players,unassigned_scores,rules,updated_at";
+const GAME_COLUMNS = "id,next_player_id,players,unassigned_scores,rules,quests,updated_at";
 
 function normalizeGameRow(row) {
   if (!row) return null;
@@ -15,6 +15,7 @@ function normalizeGameRow(row) {
     players: Array.isArray(row.players) ? row.players : [],
     unassignedScores: Array.isArray(row.unassigned_scores) ? row.unassigned_scores : [],
     rules: row.rules && typeof row.rules === "object" ? row.rules : {},
+    quests: row.quests && typeof row.quests === "object" ? row.quests : { global: null, players: [] },
     updatedAt: row.updated_at,
   };
 }
@@ -35,6 +36,7 @@ export async function saveSharedGame(changes) {
   if (Array.isArray(changes.players)) payload.players = changes.players;
   if (Array.isArray(changes.unassignedScores)) payload.unassigned_scores = changes.unassignedScores;
   if (changes.rules && typeof changes.rules === "object") payload.rules = changes.rules;
+  if (changes.quests && typeof changes.quests === "object") payload.quests = changes.quests;
 
   const latest = await loadSharedGame();
   let result;
@@ -54,6 +56,7 @@ export async function saveSharedGame(changes) {
         players: [],
         unassigned_scores: [],
         rules: {},
+        quests: { global: null, players: [] },
         ...payload,
       })
       .select(GAME_COLUMNS)

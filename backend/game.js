@@ -26,6 +26,7 @@ import {
   PLAYER_UPDATES_CHANNEL,
   RULES_STORAGE_KEY,
   STORAGE_KEY,
+  createQuestAssignments,
 } from "./game-settings.js";
 import {
   readSharedGameState,
@@ -83,9 +84,15 @@ function readSavedGame() {
         timerAdjustmentSeconds: Number.isFinite(score.timerAdjustmentSeconds)
           ? score.timerAdjustmentSeconds
           : 0,
+        timerAdjustmentUpdatedAt: Number.isFinite(score.timerAdjustmentUpdatedAt)
+          ? score.timerAdjustmentUpdatedAt
+          : undefined,
         timerEndsAtEpochMs: Number.isFinite(score.timerEndsAtEpochMs)
           ? score.timerEndsAtEpochMs
           : undefined,
+        inGameElapsedSeconds: Number.isFinite(score.inGameElapsedSeconds)
+          ? Math.max(0, score.inGameElapsedSeconds)
+          : 0,
       };
     });
     const unassignedScores = Array.isArray(saved?.unassignedScores)
@@ -148,6 +155,8 @@ let sharedSaveTimeoutId;
 let pendingSharedGameState;
 let lastInferenceAt = 0;
 const poseTracks = new Map();
+let quests = { global: null, players: [] };
+const alertedZeroTimerIds = new Set();
 const playerUpdatesChannel = typeof BroadcastChannel === "function"
   ? new BroadcastChannel(PLAYER_UPDATES_CHANNEL)
   : undefined;
@@ -164,6 +173,8 @@ const faceCount = document.querySelector("#face-count");
 const handCount = document.querySelector("#hand-count");
 const poseCount = document.querySelector("#pose-count");
 const scoreList = document.querySelector("#score-list");
+const questList = document.querySelector("#quest-list");
+const zeroTimeAlert = document.querySelector("#zero-time-alert");
 const drawingUtils = new DrawingUtils(overlayContext);
 
 // Show camera, permission, and storage feedback in the page's live status region.
@@ -200,17 +211,47 @@ function flushSharedGameSave() {
 }
 
 // Persist the scoreboard and cue settings unless the user deleted saved data this session.
+function updateInGameElapsed(track, nowEpochMs = Date.now()) {
+  if (!track) return 0;
+  if (!Number.isFinite(track.inGameElapsedSeconds)) track.inGameElapsedSeconds = 0;
+  if (!Number.isFinite(track.inGameElapsedUpdatedAtEpochMs)) {
+    track.inGameElapsedUpdatedAtEpochMs = nowEpochMs;
+  }
+  const elapsedDeltaSeconds = Math.max(
+    0,
+    (nowEpochMs - track.inGameElapsedUpdatedAtEpochMs) / 1000,
+  );
+  track.inGameElapsedSeconds += elapsedDeltaSeconds;
+  track.inGameElapsedUpdatedAtEpochMs = nowEpochMs;
+  return track.inGameElapsedSeconds;
+}
+
+// Persist the scoreboard and cue settings unless the user deleted saved data this session.
 function saveGame() {
   if (!storageEnabled) return;
 
   try {
     const now = performance.now();
     const nowEpochMs = Date.now();
+    for (const track of poseTracks.values()) {
+      updateInGameElapsed(track, nowEpochMs);
+    }
     const savedPlayerScores = [...playerScores.values()].map((score) => {
       const track = poseTracks.get(score.id);
-      return track
-        ? { ...score, timerEndsAtEpochMs: nowEpochMs + Math.max(0, track.timerEndsAt - now) }
-        : score;
+      if (track) {
+        score.inGameElapsedSeconds = track.inGameElapsedSeconds;
+        return {
+          ...score,
+          timerEndsAtEpochMs: nowEpochMs + Math.max(0, track.timerEndsAt - now),
+          inGameElapsedSeconds: track.inGameElapsedSeconds,
+        };
+      }
+      return {
+        ...score,
+        inGameElapsedSeconds: Number.isFinite(score.inGameElapsedSeconds)
+          ? score.inGameElapsedSeconds
+          : 0,
+      };
     });
     const savedData = {
       nextPlayerId,
@@ -234,7 +275,7 @@ function getPoints(cueId) {
 // Create a zero-point score and empty action list for a newly numbered player.
 function ensurePlayerScore(id) {
   if (!playerScores.has(id)) {
-    playerScores.set(id, { id, points: 0, actions: [] });
+    playerScores.set(id, { id, points: 0, actions: [], inGameElapsedSeconds: 0 });
   }
   return playerScores.get(id);
 }
@@ -269,6 +310,87 @@ function updateScoreboard() {
       ? `Player (${scoreEntry.id}), Seconds: ${scoreEntry.points}, List of actions: ${actions}`
       : `Unassigned total (${scoreEntry.index + 1}), Seconds: ${scoreEntry.points}, List of actions: ${actions}`;
     scoreList.append(item);
+  }
+}
+
+function renderQuests() {
+  if (!questList) return;
+  questList.replaceChildren();
+
+  const cards = [];
+  if (quests.global) {
+    cards.push({ type: "For everyone", quest: quests.global });
+  }
+  for (const assignment of Array.isArray(quests.players) ? quests.players : []) {
+    if (!assignment?.quest) continue;
+    cards.push({ type: `Player ${assignment.playerId}`, quest: assignment.quest });
+  }
+
+  if (cards.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "empty-state";
+    empty.textContent = "Waiting for player quests…";
+    questList.append(empty);
+    return;
+  }
+
+  for (const card of cards) {
+    const item = document.createElement("article");
+    item.className = "quest-card";
+    const type = document.createElement("strong");
+    type.textContent = card.type;
+    const title = document.createElement("h3");
+    title.textContent = card.quest.title;
+    const description = document.createElement("p");
+    description.textContent = card.quest.description;
+    item.append(type, title, description);
+    questList.append(item);
+  }
+}
+
+function reconcileQuests(force = false) {
+  const playerIds = [...playerScores.keys()].filter((id) => Number.isInteger(id));
+  const validAssignments = Array.isArray(quests.players)
+    ? quests.players.filter((assignment) =>
+      Number.isInteger(assignment.playerId) &&
+      playerIds.includes(assignment.playerId) &&
+      assignment.quest,
+    )
+    : [];
+  const needsPlayers = validAssignments.length !== Math.min(2, playerIds.length);
+
+  if (force || !quests.global || needsPlayers) {
+    const next = createQuestAssignments(playerIds);
+    if (!force && quests.global) next.global = quests.global;
+    quests = { ...next, players: next.players };
+    writeSharedGameState({ quests }).catch((error) => {
+      console.error("Supabase quest assignment save failed:", error);
+    });
+  }
+  renderQuests();
+}
+
+function checkZeroTimers(now) {
+  if (!zeroTimeAlert) return;
+  const expiredIds = [...poseTracks.values()]
+    .filter((track) => track.timerEndsAt - now <= 0)
+    .map((track) => track.id);
+
+  for (const id of alertedZeroTimerIds) {
+    if (!expiredIds.includes(id)) alertedZeroTimerIds.delete(id);
+  }
+
+  if (expiredIds.length === 0) {
+    zeroTimeAlert.hidden = true;
+    zeroTimeAlert.textContent = "";
+    return;
+  }
+
+  const newExpired = expiredIds.find((id) => !alertedZeroTimerIds.has(id));
+  if (newExpired !== undefined) {
+    alertedZeroTimerIds.add(newExpired);
+    zeroTimeAlert.textContent = `Player ${newExpired} has reached zero seconds. This player should leave the room.`;
+    zeroTimeAlert.hidden = false;
   }
 }
 
@@ -471,9 +593,14 @@ function matchPoses(poseLandmarks, now) {
       timerDurationMs: gameSettings.playerTimerSeconds * 1000,
       timerAdjustmentSeconds,
       timerEndsAt: now + (savedRemainingMs ?? Math.max(0, gameSettings.playerTimerSeconds + timerAdjustmentSeconds) * 1000),
+      inGameElapsedSeconds: Number.isFinite(savedScore?.inGameElapsedSeconds)
+        ? savedScore.inGameElapsedSeconds
+        : 0,
+      inGameElapsedUpdatedAtEpochMs: Date.now(),
     };
     poseTracks.set(newTrack.id, newTrack);
-    ensurePlayerScore(newTrack.id);
+    const playerScore = ensurePlayerScore(newTrack.id);
+    playerScore.inGameElapsedSeconds = newTrack.inGameElapsedSeconds;
     saveGame();
     return newTrack;
   });
@@ -671,7 +798,11 @@ function scoreCueEvents(cuesByPlayer, now) {
           changed = true;
 
           const lastAwardAt = track.lastAwardAt.get(cueId) ?? -Infinity;
-          if (now - lastAwardAt >= CUE_COOLDOWN_MS) {
+          if (cue.aggressive && now - lastAwardAt >= CUE_COOLDOWN_MS) {
+            track.timerEndsAt -= cue.penaltySeconds * 1000;
+            track.lastAwardAt.set(cueId, now);
+            changed = true;
+          } else if (cue.automatic && now - lastAwardAt >= CUE_COOLDOWN_MS) {
             const points = getPoints(cueId);
             playerScore.points += points;
             track.timerEndsAt -= points * 1000;
@@ -712,6 +843,7 @@ function detectFrame() {
     const handResult = handLandmarker.detectForVideo(video, now);
     const poseResult = poseLandmarker.detectForVideo(video, now);
     syncPlayerTimers(now);
+    checkZeroTimers(now);
     const playerTracks = matchPoses(poseResult.landmarks, now);
     const facePlayerIds = matchFacesToPlayers(
       faceResult.faceLandmarks,
@@ -737,6 +869,7 @@ function detectFrame() {
     drawPoses(poseResult, drawingUtils);
     drawHands(handResult, drawingUtils);
     updateScoreboard();
+    checkZeroTimers(now);
   } catch (error) {
     stopCamera(`Tracking stopped: ${error.message}`);
     return;
@@ -874,10 +1007,15 @@ window.addEventListener("storage", (event) => {
       const timerAdjustmentSeconds = Number.isFinite(score.timerAdjustmentSeconds)
         ? score.timerAdjustmentSeconds
         : 0;
+      const remoteElapsedSeconds = Number.isFinite(score.inGameElapsedSeconds)
+        ? Math.max(0, score.inGameElapsedSeconds)
+        : 0;
       const track = poseTracks.get(score.id);
       if (track && timerAdjustmentSeconds !== previousAdjustment) {
         track.timerAdjustmentSeconds = timerAdjustmentSeconds;
-        track.timerEndsAt += (timerAdjustmentSeconds - previousAdjustment) * 1000;
+        track.timerEndsAt = Number.isFinite(score.timerEndsAtEpochMs)
+          ? performance.now() + Math.max(0, score.timerEndsAtEpochMs - Date.now())
+          : track.timerEndsAt + (timerAdjustmentSeconds - previousAdjustment) * 1000;
       }
       playerScores.set(score.id, {
         ...score,
@@ -903,6 +1041,7 @@ window.addEventListener("pagehide", () => {
 
 function applySharedGame(row) {
   if (!row) return;
+  let playerAdjustmentChanged = false;
 
   if (row.rules && typeof row.rules === "object") {
     for (const cue of CUES) {
@@ -931,11 +1070,28 @@ function applySharedGame(row) {
     for (const score of row.players) {
       if (!Number.isInteger(score.id) || !Number.isFinite(score.points)) continue;
       const previousScore = playerScores.get(score.id);
+      const adjustmentUpdatedAt = Number.isFinite(score.timerAdjustmentUpdatedAt)
+        ? score.timerAdjustmentUpdatedAt
+        : 0;
+      if ((previousScore?.timerAdjustmentUpdatedAt ?? 0) > adjustmentUpdatedAt) {
+        playerAdjustmentChanged = true;
+        continue;
+      }
       const previousAdjustment = previousScore?.timerAdjustmentSeconds ?? 0;
       const timerAdjustmentSeconds = Number.isFinite(score.timerAdjustmentSeconds)
         ? score.timerAdjustmentSeconds
         : 0;
+      if (timerAdjustmentSeconds !== previousAdjustment) playerAdjustmentChanged = true;
+      const remoteElapsedSeconds = Number.isFinite(score.inGameElapsedSeconds)
+        ? Math.max(0, score.inGameElapsedSeconds)
+        : 0;
       const track = poseTracks.get(score.id);
+      if (track) {
+        track.inGameElapsedSeconds = Math.max(
+          Number.isFinite(track.inGameElapsedSeconds) ? track.inGameElapsedSeconds : 0,
+          remoteElapsedSeconds,
+        );
+      }
       if (track && timerAdjustmentSeconds !== previousAdjustment) {
         track.timerAdjustmentSeconds = timerAdjustmentSeconds;
         track.timerEndsAt = Number.isFinite(score.timerEndsAtEpochMs)
@@ -947,17 +1103,28 @@ function applySharedGame(row) {
         points: score.points,
         actions: score.actions && typeof score.actions === "object" ? score.actions : {},
         timerAdjustmentSeconds,
+        timerAdjustmentUpdatedAt: adjustmentUpdatedAt || undefined,
         timerEndsAtEpochMs: Number.isFinite(score.timerEndsAtEpochMs)
           ? score.timerEndsAtEpochMs
           : undefined,
+        inGameElapsedSeconds: track
+          ? track.inGameElapsedSeconds
+          : remoteElapsedSeconds,
       });
     }
   }
   if (Array.isArray(row.unassignedScores)) {
     unassignedScores = row.unassignedScores.filter(Number.isFinite);
   }
+  if (row.quests && typeof row.quests === "object") {
+    quests = {
+      global: row.quests.global ?? null,
+      players: Array.isArray(row.quests.players) ? row.quests.players : [],
+    };
+  }
 
   updateScoreboard();
+  reconcileQuests(false);
 }
 
 function applySharedPlayers(players) {
@@ -973,19 +1140,32 @@ function applySharedPlayers(players) {
 
   for (const player of players) {
     const existing = playerScores.get(player.player_id);
+    const remoteElapsedSeconds = Number.isFinite(player.in_game_elapsed_seconds)
+      ? Math.max(0, player.in_game_elapsed_seconds)
+      : Number.isFinite(existing?.inGameElapsedSeconds)
+        ? existing.inGameElapsedSeconds
+        : 0;
+    const track = poseTracks.get(player.player_id);
+    if (track) {
+      track.inGameElapsedSeconds = Math.max(
+        Number.isFinite(track.inGameElapsedSeconds) ? track.inGameElapsedSeconds : 0,
+        remoteElapsedSeconds,
+      );
+      track.timerAdjustmentSeconds = player.timer_adjustment_seconds;
+      track.timerEndsAt = performance.now() + player.seconds_remaining * 1000;
+    }
     playerScores.set(player.player_id, {
       id: player.player_id,
       points: player.seconds_score,
       timerAdjustmentSeconds: player.timer_adjustment_seconds,
       timerEndsAtEpochMs: Date.now() + player.seconds_remaining * 1000,
-      actions: player.actions && typeof player.actions === "object" ? player.actions : existing?.actions ?? {},
+      inGameElapsedSeconds: track
+        ? track.inGameElapsedSeconds
+        : remoteElapsedSeconds,
+      actions: player.actions && typeof player.actions === "object"
+        ? player.actions
+        : existing?.actions ?? {},
     });
-
-    const track = poseTracks.get(player.player_id);
-    if (track) {
-      track.timerAdjustmentSeconds = player.timer_adjustment_seconds;
-      track.timerEndsAt = performance.now() + player.seconds_remaining * 1000;
-    }
   }
   updateScoreboard();
 }
@@ -997,26 +1177,29 @@ async function initializeSharedGame() {
       applySharedGame(sharedGame);
       setStatus(`Camera ready. Supabase has ${sharedGame.players.length} player(s).`);
     } else {
+      quests = createQuestAssignments([...playerScores.keys()]);
       await writeSharedGameState({
         nextPlayerId,
         players: [...playerScores.values()],
         unassignedScores,
         rules: gameSettings,
+        quests,
       });
+      renderQuests();
       setStatus("Camera ready. Shared game initialized in Supabase.");
     }
   } catch (error) {
     console.error("Supabase game-state load failed:", error);
     setStatus("Using browser-local state; Supabase could not be reached.");
   }
+
   subscribeToSharedGameState(applySharedGame, (status, error) => {
     if (status === "SUBSCRIBED") {
       setStatus("Camera ready. Supabase live sync connected.");
       readSharedGameState().then(applySharedGame).catch((loadError) => {
         console.error("Supabase initial realtime refresh failed:", loadError);
       });
-    }
-    else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+    } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
       console.error("Supabase realtime connection failed:", error);
       setStatus("Supabase live sync disconnected; local camera tracking continues.");
     }

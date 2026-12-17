@@ -5,6 +5,8 @@ import {
   PLAYER_UPDATES_CHANNEL,
   RULES_STORAGE_KEY,
   STORAGE_KEY,
+  QUEST_POOL,
+  createQuestAssignments,
 } from "./game-settings.js";
 import {
   readSharedGameState,
@@ -16,6 +18,9 @@ const settingsStatus = document.querySelector("#settings-status");
 const supabaseStatus = document.querySelector("#supabase-status");
 const refreshPlayersButton = document.querySelector("#refresh-players-button");
 const playerList = document.querySelector("#player-list");
+const questAdminList = document.querySelector("#quest-admin-list");
+const rerollGlobalButton = document.querySelector("#reroll-global-quest");
+const rerollPlayerButton = document.querySelector("#reroll-player-quests");
 let visiblePlayers = [];
 let settingsSaveTimeout;
 const timerMinutesInput = document.querySelector("#player-timer-minutes");
@@ -25,6 +30,7 @@ const manualSecondsOutput = document.querySelector("#manual-seconds-value");
 const playerUpdatesChannel = typeof BroadcastChannel === "function"
   ? new BroadcastChannel(PLAYER_UPDATES_CHANNEL)
   : undefined;
+let quests = { global: null, players: [] };
 
 function readStoredGame() {
   try {
@@ -130,13 +136,61 @@ function renderPlayers(players) {
     const button = document.createElement("button");
     button.type = "button";
     button.dataset.playerId = String(player.id);
-    button.setAttribute("aria-label", `Give this player ${manualSecondsInput.value} seconds and take that amount from every other player`);
-    button.textContent = `Give +${manualSecondsInput.value}s`;
-    controls.append(button);
+    button.dataset.adjustment = "1";
+    button.setAttribute("aria-label", `Add ${manualSecondsInput.value} seconds to Player ${player.id}`);
+    button.textContent = `+${manualSecondsInput.value}s`;
+    const subtractButton = document.createElement("button");
+    subtractButton.type = "button";
+    subtractButton.dataset.playerId = String(player.id);
+    subtractButton.dataset.adjustment = "-1";
+    subtractButton.setAttribute("aria-label", `Subtract ${manualSecondsInput.value} seconds from Player ${player.id}`);
+    subtractButton.textContent = `-${manualSecondsInput.value}s`;
+    controls.append(button, subtractButton);
 
     item.append(details, controls);
     playerList.append(item);
   }
+}
+
+function renderQuestAssignments() {
+  if (!questAdminList) return;
+  questAdminList.replaceChildren();
+
+  if (quests.global) {
+    const globalCard = document.createElement("article");
+    globalCard.className = "quest-card";
+    globalCard.innerHTML = `<strong>For everyone</strong><h3>${quests.global.title}</h3><p>${quests.global.description}</p>`;
+    questAdminList.append(globalCard);
+  }
+
+  for (const assignment of Array.isArray(quests.players) ? quests.players : []) {
+    if (!assignment?.quest) continue;
+    const card = document.createElement("article");
+    card.className = "quest-card";
+    card.innerHTML = `<strong>Player ${assignment.playerId}</strong><h3>${assignment.quest.title}</h3><p>${assignment.quest.description}</p>`;
+    questAdminList.append(card);
+  }
+}
+
+function randomQuest(excludingId) {
+  const choices = QUEST_POOL.filter((quest) => quest.id !== excludingId);
+  return choices[Math.floor(Math.random() * choices.length)] ?? QUEST_POOL[0] ?? null;
+}
+
+async function rerollGlobalQuest() {
+  quests = { ...quests, global: randomQuest(quests.global?.id) };
+  renderQuestAssignments();
+  await writeSharedGameState({ quests });
+  settingsStatus.textContent = "Global quest rerolled.";
+}
+
+async function rerollPlayerQuests() {
+  const playerIds = visiblePlayers.map((player) => player.id);
+  const next = createQuestAssignments(playerIds);
+  quests = { global: quests.global ?? next.global, players: next.players };
+  renderQuestAssignments();
+  await writeSharedGameState({ quests });
+  settingsStatus.textContent = "Player quests rerolled.";
 }
 
 async function refreshPlayers() {
@@ -145,6 +199,13 @@ async function refreshPlayers() {
     const sharedGame = await readSharedGameState();
     supabaseStatus.value = "Supabase connected.";
     if (sharedGame) {
+      quests = sharedGame.quests && typeof sharedGame.quests === "object"
+        ? {
+            global: sharedGame.quests.global ?? null,
+            players: Array.isArray(sharedGame.quests.players) ? sharedGame.quests.players : [],
+          }
+        : quests;
+      renderQuestAssignments();
       storedGame = {
         nextPlayerId: sharedGame.nextPlayerId,
         playerScores: Array.isArray(sharedGame.players) ? sharedGame.players : [],
@@ -181,6 +242,15 @@ async function refreshPlayers() {
   );
   visiblePlayers = activePlayers;
 
+  if (!quests.global || quests.players.length !== Math.min(2, activePlayers.length)) {
+    const next = createQuestAssignments(activePlayers.map((player) => player.id));
+    quests = { ...next, global: quests.global ?? next.global };
+    renderQuestAssignments();
+    writeSharedGameState({ quests }).catch((error) => {
+      console.error("Supabase quest initialization failed:", error);
+    });
+  }
+
   if (activePlayers.length !== savedPlayers.length) {
     storedGame.playerScores = activePlayers;
     try {
@@ -194,7 +264,7 @@ async function refreshPlayers() {
   renderPlayers(activePlayers);
 }
 
-async function adjustPlayer(playerId) {
+async function adjustPlayer(playerId, direction) {
   const storedGame = readStoredGame();
   let players = storedGame.playerScores ?? storedGame.faceScores ?? storedGame.players ?? [];
   try {
@@ -205,15 +275,20 @@ async function adjustPlayer(playerId) {
   }
   if (!players.some((player) => player.id === playerId)) return;
 
-  const amount = Number(manualSecondsInput.value);
+  const amount = Number(manualSecondsInput.value) * direction;
   const now = Date.now();
   for (const player of players) {
-    const change = player.id === playerId ? amount : -amount;
-    player.points = (Number(player.points) || 0) + change;
-    player.timerAdjustmentSeconds = (Number(player.timerAdjustmentSeconds) || 0) + change;
-    if (Number.isFinite(player.timerEndsAtEpochMs)) {
-      player.timerEndsAtEpochMs = Math.max(now, player.timerEndsAtEpochMs + change * 1000);
-    }
+    if (player.id !== playerId) continue;
+    player.points = Math.max(0, (Number(player.points) || 0) + amount);
+    player.timerAdjustmentSeconds = (Number(player.timerAdjustmentSeconds) || 0) + amount;
+    player.timerAdjustmentUpdatedAt = Math.max(
+      now,
+      Number(player.timerAdjustmentUpdatedAt || 0) + 1,
+    );
+    const existingEnd = Number.isFinite(player.timerEndsAtEpochMs)
+      ? Math.max(now, player.timerEndsAtEpochMs)
+      : now + getTimerSeconds() * 1000;
+    player.timerEndsAtEpochMs = Math.max(now, existingEnd + amount * 1000);
   }
   storedGame.playerScores = players;
 
@@ -221,10 +296,10 @@ async function adjustPlayer(playerId) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(storedGame));
     localStorage.removeItem(LEGACY_STORAGE_KEY);
     await writeSharedGameState({ players });
-    settingsStatus.textContent = `Player ${playerId} gains ${amount}s; every other player loses ${amount}s.`;
+    settingsStatus.textContent = `Player ${playerId}: ${amount > 0 ? "added" : "subtracted"} ${Math.abs(amount)} seconds.`;
     refreshPlayers();
   } catch {
-    settingsStatus.textContent = "Browser storage is unavailable; player changes will not persist.";
+    settingsStatus.textContent = "Player adjustment could not be saved.";
   }
 }
 
@@ -261,18 +336,29 @@ for (const input of [timerMinutesInput, timerSecondsInput]) {
 playerList.addEventListener("click", (event) => {
   const button = event.target.closest("button[data-player-id]");
   if (!button) return;
-  adjustPlayer(Number(button.dataset.playerId));
+  adjustPlayer(Number(button.dataset.playerId), Number(button.dataset.adjustment));
 });
 
 manualSecondsInput.addEventListener("input", () => {
   manualSecondsOutput.value = `${manualSecondsInput.value} s`;
   for (const button of playerList.querySelectorAll("button[data-player-id]")) {
-    button.textContent = `Give +${manualSecondsInput.value}s`;
-    button.setAttribute("aria-label", `Give this player ${manualSecondsInput.value} seconds and take that amount from every other player`);
+    const direction = Number(button.dataset.adjustment);
+    const signedAmount = direction * Number(manualSecondsInput.value);
+    button.textContent = `${signedAmount > 0 ? "+" : ""}${signedAmount}s`;
+    button.setAttribute(
+      "aria-label",
+      `${signedAmount > 0 ? "Add" : "Subtract"} ${Math.abs(signedAmount)} seconds ${signedAmount > 0 ? "to" : "from"} Player ${button.dataset.playerId}`,
+    );
   }
 });
 
 refreshPlayersButton.addEventListener("click", refreshPlayers);
+rerollGlobalButton?.addEventListener("click", () => rerollGlobalQuest().catch((error) => {
+  settingsStatus.textContent = `Could not reroll global quest: ${error.message}`;
+}));
+rerollPlayerButton?.addEventListener("click", () => rerollPlayerQuests().catch((error) => {
+  settingsStatus.textContent = `Could not reroll player quests: ${error.message}`;
+}));
 playerUpdatesChannel?.addEventListener("message", refreshPlayers);
 window.addEventListener("focus", refreshPlayers);
 document.addEventListener("visibilitychange", () => {
@@ -307,7 +393,15 @@ updateTimerOutput();
 refreshPlayers();
 subscribeToSharedGameState(
   (row) => {
-    if (row) refreshPlayers();
+    if (!row) return;
+    quests = row.quests && typeof row.quests === "object"
+      ? {
+          global: row.quests.global ?? null,
+          players: Array.isArray(row.quests.players) ? row.quests.players : [],
+        }
+      : quests;
+    renderQuestAssignments();
+    refreshPlayers();
   },
   (status, error) => {
     supabaseStatus.value = status === "SUBSCRIBED"

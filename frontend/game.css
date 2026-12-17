@@ -99,3 +99,39 @@
   font-variant-numeric: tabular-nums;
   font-weight: 700;
 }
+
+.quest-list,
+.quest-admin-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.quest-card {
+  border: 2px solid #17251e;
+  border-radius: 8px;
+  padding: 12px;
+  background: #fff;
+}
+
+.quest-card h3 {
+  margin: 6px 0;
+}
+
+.quest-card p {
+  margin: 0;
+}
+
+.zero-time-alert {
+  position: sticky;
+  bottom: 12px;
+  z-index: 20;
+  margin: 16px 0;
+  border: 3px solid #b00020;
+  border-radius: 8px;
+  padding: 14px;
+  background: #fff;
+  color: #b00020;
+  font-size: 1.25rem;
+  font-weight: 800;
+}
