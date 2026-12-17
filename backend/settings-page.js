@@ -84,8 +84,17 @@ function saveSettings() {
 }
 
 async function saveSettingsNow() {
+  const currentRules = readGlobalRules();
   const settings = {
-    ...readGlobalRules(),
+    ...currentRules,
+    ...Object.fromEntries(CUES.map((cue) => {
+      const input = document.querySelector(`#${cue.input}`);
+      return [cue.id, input
+        ? clamp(Number(input.value) || 0, 0, 10)
+        : Number.isFinite(currentRules[cue.id])
+          ? currentRules[cue.id]
+          : cue.defaultPoints];
+    })),
     playerTimerSeconds: getTimerSeconds(),
     playerTimerUpdatedAt: Date.now(),
     questHoldSeconds: clamp(Number(questHoldInput?.value) || DEFAULT_QUEST_HOLD_SECONDS, 1, 60),
@@ -133,7 +142,12 @@ function renderPlayers(players) {
       : undefined;
     const summary = document.createElement("span");
     const timerText = remainingSeconds === undefined ? "--:--" : formatTimer(remainingSeconds);
-    summary.textContent = `Timer: ${timerText} | Seconds: ${player.points} | Timer change: ${adjustment > 0 ? "+" : ""}${adjustment}s`;
+    const elapsedSeconds = Math.floor(Math.max(0, Number(player.inGameElapsedSeconds) || 0));
+    const aggressiveActions = CUES
+      .filter((cue) => cue.aggressive && Number(player.actions?.[cue.id]) > 0)
+      .map((cue) => `${cue.label} (${player.actions[cue.id]})`)
+      .join(", ") || "None";
+    summary.textContent = `In game: ${formatTimer(elapsedSeconds)} | Countdown: ${timerText} | Seconds: ${player.points} | Aggressive poses: ${aggressiveActions} | Timer change: ${adjustment > 0 ? "+" : ""}${adjustment}s`;
     details.append(title, summary);
 
     const controls = document.createElement("div");
@@ -235,8 +249,10 @@ async function refreshPlayers() {
         for (const cue of CUES) {
           const points = sharedGame.rules[cue.id];
           const input = document.querySelector(`#${cue.input}`);
+          if (!input) continue;
           input.value = String(Number.isFinite(points) ? clamp(points, 0, 10) : cue.defaultPoints);
-          document.querySelector(`#${cue.input}-value`).value = `+${input.value}s`;
+          const output = document.querySelector(`#${cue.input}-value`);
+          if (output) output.value = `+${input.value}s`;
         }
         if (Number.isFinite(sharedGame.rules.playerTimerSeconds)) {
           timerMinutesInput.value = String(Math.floor(sharedGame.rules.playerTimerSeconds / 60));

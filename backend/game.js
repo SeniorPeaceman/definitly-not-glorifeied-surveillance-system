@@ -283,9 +283,14 @@ function getPoints(cueId) {
 // Create a zero-point score and empty action list for a newly numbered player.
 function ensurePlayerScore(id) {
   if (!playerScores.has(id)) {
-    playerScores.set(id, { id, points: 0, actions: [], inGameElapsedSeconds: 0 });
+    playerScores.set(id, { id, points: 0, actions: {}, inGameElapsedSeconds: 0 });
   }
   return playerScores.get(id);
+}
+
+function formatPlayerDuration(seconds) {
+  const totalSeconds = Math.max(0, Math.floor(Number(seconds) || 0));
+  return `${String(Math.floor(totalSeconds / 60)).padStart(2, "0")}:${String(totalSeconds % 60).padStart(2, "0")}`;
 }
 
 // Render each player's number, point total, and count of each detected action.
@@ -308,6 +313,13 @@ function updateScoreboard() {
 
   for (const [rank, scoreEntry] of standings.entries()) {
     const item = document.createElement("li");
+    const track = scoreEntry.kind === "player" ? poseTracks.get(scoreEntry.id) : undefined;
+    const elapsedSeconds = track?.inGameElapsedSeconds ?? scoreEntry.inGameElapsedSeconds;
+    const remainingSeconds = track
+      ? Math.max(0, Math.ceil((track.timerEndsAt - performance.now()) / 1000))
+      : Number.isFinite(scoreEntry.timerEndsAtEpochMs)
+        ? Math.max(0, Math.ceil((scoreEntry.timerEndsAtEpochMs - Date.now()) / 1000))
+        : undefined;
     const actions = scoreEntry.kind === "player"
       ? Object.entries(scoreEntry.actions)
         .filter(([cueId, count]) => cueById.has(cueId) && count > 0)
@@ -315,7 +327,7 @@ function updateScoreboard() {
         .join(", ") || "None"
       : "Unavailable (player number cleared)";
     item.textContent = scoreEntry.kind === "player"
-      ? `Player (${scoreEntry.id}), Seconds: ${scoreEntry.points}, List of actions: ${actions}`
+      ? `Player (${scoreEntry.id}), In game: ${formatPlayerDuration(elapsedSeconds)}, Countdown: ${remainingSeconds === undefined ? "--:--" : formatPlayerDuration(remainingSeconds)}, Seconds: ${scoreEntry.points}, List of actions: ${actions}`
       : `Unassigned total (${scoreEntry.index + 1}), Seconds: ${scoreEntry.points}, List of actions: ${actions}`;
     scoreList.append(item);
   }
@@ -1016,6 +1028,12 @@ window.addEventListener("storage", (event) => {
       gameSettings.playerTimerSeconds = Number.isFinite(updatedRules.playerTimerSeconds)
         ? Math.max(5, Math.min(3600, updatedRules.playerTimerSeconds))
         : DEFAULT_PLAYER_TIMER_SECONDS;
+      gameSettings.questHoldSeconds = Number.isFinite(updatedRules.questHoldSeconds)
+        ? Math.max(1, Math.min(60, updatedRules.questHoldSeconds))
+        : DEFAULT_QUEST_HOLD_SECONDS;
+      gameSettings.posePenalties = updatedRules.posePenalties && typeof updatedRules.posePenalties === "object"
+        ? updatedRules.posePenalties
+        : {};
       syncPlayerTimers(performance.now(), true);
       saveGame();
       return;
@@ -1052,7 +1070,9 @@ window.addEventListener("storage", (event) => {
       }
       playerScores.set(score.id, {
         ...score,
-        actions: score.actions && typeof score.actions === "object" ? score.actions : {},
+        actions: score.actions && typeof score.actions === "object" && !Array.isArray(score.actions)
+          ? score.actions
+          : {},
         timerAdjustmentSeconds,
       });
     }
@@ -1089,11 +1109,19 @@ function applySharedGame(row) {
     const timerRevision = Number.isFinite(row.rules.playerTimerUpdatedAt)
       ? row.rules.playerTimerUpdatedAt
       : 0;
-    if (timerRevision >= appliedPlayerTimerUpdatedAt && gameSettings.playerTimerSeconds !== sharedTimerSeconds) {
+    gameSettings.questHoldSeconds = Number.isFinite(row.rules.questHoldSeconds)
+      ? Math.max(1, Math.min(60, row.rules.questHoldSeconds))
+      : DEFAULT_QUEST_HOLD_SECONDS;
+    gameSettings.posePenalties = row.rules.posePenalties && typeof row.rules.posePenalties === "object"
+      ? row.rules.posePenalties
+      : {};
+    if (timerRevision >= appliedPlayerTimerUpdatedAt) {
       appliedPlayerTimerUpdatedAt = timerRevision;
-      gameSettings.playerTimerSeconds = sharedTimerSeconds;
-      syncPlayerTimers(performance.now(), true);
-      saveGame();
+      if (gameSettings.playerTimerSeconds !== sharedTimerSeconds) {
+        gameSettings.playerTimerSeconds = sharedTimerSeconds;
+        syncPlayerTimers(performance.now(), true);
+        saveGame();
+      }
     }
   }
 
@@ -1142,7 +1170,9 @@ function applySharedGame(row) {
       playerScores.set(score.id, {
         id: score.id,
         points: score.points,
-        actions: score.actions && typeof score.actions === "object" ? score.actions : {},
+        actions: score.actions && typeof score.actions === "object" && !Array.isArray(score.actions)
+          ? score.actions
+          : {},
         timerAdjustmentSeconds,
         timerAdjustmentUpdatedAt: adjustmentUpdatedAt || undefined,
         timerEndsAtEpochMs: Number.isFinite(score.timerEndsAtEpochMs)
@@ -1203,7 +1233,7 @@ function applySharedPlayers(players) {
       inGameElapsedSeconds: track
         ? track.inGameElapsedSeconds
         : remoteElapsedSeconds,
-      actions: player.actions && typeof player.actions === "object"
+      actions: player.actions && typeof player.actions === "object" && !Array.isArray(player.actions)
         ? player.actions
         : existing?.actions ?? {},
     });
@@ -1215,8 +1245,21 @@ async function initializeSharedGame() {
   try {
     const sharedGame = await readSharedGameState();
     if (sharedGame) {
-      applySharedGame(sharedGame);
-      setStatus(`Camera ready. Supabase has ${sharedGame.players.length} player(s).`);
+      if (sharedGame.players.length === 0 && Object.keys(sharedGame.rules).length === 0) {
+        quests = createQuestAssignments([...playerScores.keys()], gameSettings.questHoldSeconds);
+        await writeSharedGameState({
+          nextPlayerId,
+          players: [...playerScores.values()],
+          unassignedScores,
+          rules: gameSettings,
+          quests,
+        });
+        renderQuests();
+        setStatus(`Supabase initialized with ${playerScores.size} saved player(s).`);
+      } else {
+        applySharedGame(sharedGame);
+        setStatus(`Camera ready. Supabase has ${sharedGame.players.length} player(s).`);
+      }
     } else {
       quests = createQuestAssignments([...playerScores.keys()], gameSettings.questHoldSeconds);
       await writeSharedGameState({

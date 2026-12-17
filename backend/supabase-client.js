@@ -38,40 +38,11 @@ export async function saveSharedGame(changes) {
   if (changes.rules && typeof changes.rules === "object") payload.rules = changes.rules;
   if (changes.quests && typeof changes.quests === "object") payload.quests = changes.quests;
 
-  const latest = await loadSharedGame();
-  let result;
-  if (latest) {
-    result = await supabase
-      .from("game_state")
-      .update(payload)
-      .eq("id", SUPABASE_GAME_ID)
-      .select(GAME_COLUMNS)
-      .single();
-  } else {
-    result = await supabase
-      .from("game_state")
-      .insert({
-        id: SUPABASE_GAME_ID,
-        next_player_id: 1,
-        players: [],
-        unassigned_scores: [],
-        rules: {},
-        quests: { global: null, players: [] },
-        ...payload,
-      })
-      .select(GAME_COLUMNS)
-      .single();
-
-    if (result.error?.code === "23505") {
-      result = await supabase
-        .from("game_state")
-        .update(payload)
-        .eq("id", SUPABASE_GAME_ID)
-        .select(GAME_COLUMNS)
-        .single();
-    }
-  }
-
+  const result = await supabase
+    .from("game_state")
+    .upsert({ id: SUPABASE_GAME_ID, ...payload }, { onConflict: "id" })
+    .select(GAME_COLUMNS)
+    .single();
   if (result.error) throw result.error;
   return normalizeGameRow(result.data);
 }
