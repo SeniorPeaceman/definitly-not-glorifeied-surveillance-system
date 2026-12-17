@@ -937,7 +937,19 @@ async function startCamera() {
     setStatus("Camera live. Points and player numbers are saved on this device only.");
     animationFrameId = requestAnimationFrame(detectFrame);
   } catch (error) {
-    stopCamera(`Could not start camera or models: ${error.message}`);
+    let message;
+    if (error.name === "NotAllowedError" || error.name === "PermissionDeniedError") {
+      message = "Camera permission was denied. Allow camera access in browser/site settings, then try again.";
+    } else if (error.name === "NotFoundError" || error.name === "DevicesNotFoundError") {
+      message = "No camera was found. Connect or enable a camera, then try again.";
+    } else if (error.name === "NotReadableError" || error.name === "TrackStartError") {
+      message = "The camera is busy or unavailable in another app. Close it there, then try again.";
+    } else if (location.protocol !== "https:" && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
+      message = "Camera access requires HTTPS. Open this page over HTTPS, then try again.";
+    } else {
+      message = `Could not start camera or models: ${error.message}`;
+    }
+    stopCamera(message);
   } finally {
     startButton.disabled = false;
   }
