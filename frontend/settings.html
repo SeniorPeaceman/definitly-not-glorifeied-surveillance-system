@@ -32,14 +32,22 @@
         <h2>Players</h2>
         <p><button id="refresh-players-button" type="button">Refresh from Supabase</button> <output id="supabase-status" aria-live="polite"></output></p>
         <p class="manual-adjustment-controls">
-          <label for="manual-seconds">Adjustment amount <output id="manual-seconds-value" for="manual-seconds">5 s</output></label>
-          <input id="manual-seconds" type="range" min="1" max="60" step="1" value="5">
+          <label for="add-time-seconds">Add time to selected player <output id="add-time-seconds-value" for="add-time-seconds">5 s</output></label>
+          <input id="add-time-seconds" type="range" min="1" max="60" step="1" value="5">
+          <label for="subtract-time-seconds">Subtract time from other players <output id="subtract-time-seconds-value" for="subtract-time-seconds">5 s</output></label>
+          <input id="subtract-time-seconds" type="range" min="1" max="60" step="1" value="5">
         </p>
         <ul id="player-list" aria-label="Saved players"></ul>
       </section>
 
       <section>
         <h2>Quest assignments</h2>
+        <p class="timer-controls">
+          <label for="quest-hold-seconds">Quest hold time
+            <input id="quest-hold-seconds" type="range" min="1" max="60" step="1" value="10">
+          </label>
+          <output id="quest-hold-seconds-value" for="quest-hold-seconds">10 s</output>
+        </p>
         <div id="quest-admin-list" class="quest-admin-list"></div>
         <p>
           <button id="reroll-global-quest" type="button">Reroll global quest</button>
@@ -48,15 +56,14 @@
       </section>
 
       <section>
-        <h3>Automatic quest points</h3>
-        <p>Only Schnick-Schnack-Schnuck is awarded automatically. A person gives or removes time for all other quests using the player controls above.</p>
-        <p data-cue-id="fist"><label for="points-fist">Schnick-Schnack-Schnuck</label> <input id="points-fist" type="range" min="0" max="10" step="1" value="2"> <output id="points-fist-value" for="points-fist">+2</output></p>
-        <p data-cue-id="raised-fist" hidden><label for="points-raised-fist">Raised fist</label> <input id="points-raised-fist" type="range" min="0" max="10" step="1" value="3"> <output id="points-raised-fist-value" for="points-raised-fist">+3</output></p>
-        <p data-cue-id="middle-finger" hidden><label for="points-middle-finger">Middle finger</label> <input id="points-middle-finger" type="range" min="0" max="10" step="1" value="5"> <output id="points-middle-finger-value" for="points-middle-finger">+5</output></p>
-        <p data-cue-id="open-mouth" hidden><label for="points-open-mouth">Open mouth</label> <input id="points-open-mouth" type="range" min="0" max="10" step="1" value="1"> <output id="points-open-mouth-value" for="points-open-mouth">+1</output></p>
-        <p data-cue-id="lowered-brows" hidden><label for="points-lowered-brows">Lowered brows</label> <input id="points-lowered-brows" type="range" min="0" max="10" step="1" value="1"> <output id="points-lowered-brows-value" for="points-lowered-brows">+1</output></p>
-        <p data-cue-id="both-arms-raised" hidden><label for="points-both-arms-raised">Both arms raised</label> <input id="points-both-arms-raised" type="range" min="0" max="10" step="1" value="2"> <output id="points-both-arms-raised-value" for="points-both-arms-raised">+2</output></p>
-        <p data-cue-id="arms-spread" hidden><label for="points-arms-spread">Arms spread</label> <input id="points-arms-spread" type="range" min="0" max="10" step="1" value="2"> <output id="points-arms-spread-value" for="points-arms-spread">+2</output></p>
+        <h3>Pose time penalties</h3>
+        <p>Only Schnick-Schnack-Schnuck awards points automatically. Aggressive poses subtract the selected seconds.</p>
+        <p data-cue-id="fist"><label for="points-fist">Schnick-Schnack-Schnuck points</label> <input id="points-fist" type="range" min="0" max="10" step="1" value="2"> <output id="points-fist-value" for="points-fist">+2</output></p>
+        <p data-cue-id="raised-fist"><label for="penalty-raised-fist">Raised fist penalty</label> <input id="penalty-raised-fist" type="range" min="1" max="60" step="1" value="5"> <output id="penalty-raised-fist-value" for="penalty-raised-fist">-5 s</output></p>
+        <p data-cue-id="middle-finger"><label for="penalty-middle-finger">Middle finger penalty</label> <input id="penalty-middle-finger" type="range" min="1" max="60" step="1" value="5"> <output id="penalty-middle-finger-value" for="penalty-middle-finger">-5 s</output></p>
+        <p data-cue-id="lowered-brows"><label for="penalty-lowered-brows">Lowered brows penalty</label> <input id="penalty-lowered-brows" type="range" min="1" max="60" step="1" value="5"> <output id="penalty-lowered-brows-value" for="penalty-lowered-brows">-5 s</output></p>
+        <p data-cue-id="both-arms-raised"><label for="penalty-both-arms-raised">Both arms raised penalty</label> <input id="penalty-both-arms-raised" type="range" min="1" max="60" step="1" value="5"> <output id="penalty-both-arms-raised-value" for="penalty-both-arms-raised">-5 s</output></p>
+        <p data-cue-id="arms-spread"><label for="penalty-arms-spread">Arms spread penalty</label> <input id="penalty-arms-spread" type="range" min="1" max="60" step="1" value="5"> <output id="penalty-arms-spread-value" for="penalty-arms-spread">-5 s</output></p>
         <output id="settings-status" aria-live="polite"></output>
       </section>
     </main>

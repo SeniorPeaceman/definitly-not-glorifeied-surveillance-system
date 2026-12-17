@@ -1,13 +1,13 @@
 import {
   CUES,
   DEFAULT_PLAYER_TIMER_SECONDS,
+  DEFAULT_QUEST_HOLD_SECONDS,
   LEGACY_STORAGE_KEY,
   PLAYER_UPDATES_CHANNEL,
   RULES_STORAGE_KEY,
   STORAGE_KEY,
-  QUEST_POOL,
-  createQuestAssignments,
 } from "./game-settings.js";
+import { QUEST_POOL, createQuestAssignments } from "./quests.js";
 import {
   readSharedGameState,
   writeSharedGameState,
@@ -25,8 +25,8 @@ let visiblePlayers = [];
 let settingsSaveTimeout;
 const timerMinutesInput = document.querySelector("#player-timer-minutes");
 const timerSecondsInput = document.querySelector("#player-timer-seconds");
-const manualSecondsInput = document.querySelector("#manual-seconds");
-const manualSecondsOutput = document.querySelector("#manual-seconds-value");
+const questHoldInput = document.querySelector("#quest-hold-seconds");
+const questHoldOutput = document.querySelector("#quest-hold-seconds-value");
 const playerUpdatesChannel = typeof BroadcastChannel === "function"
   ? new BroadcastChannel(PLAYER_UPDATES_CHANNEL)
   : undefined;
@@ -87,10 +87,15 @@ async function saveSettingsNow() {
   const settings = {
     ...readGlobalRules(),
     playerTimerSeconds: getTimerSeconds(),
-    ...Object.fromEntries(CUES.map((cue) => [
-      cue.id,
-      Number(document.querySelector(`#${cue.input}`).value),
-    ])),
+    playerTimerUpdatedAt: Date.now(),
+    questHoldSeconds: clamp(Number(questHoldInput?.value) || DEFAULT_QUEST_HOLD_SECONDS, 1, 60),
+    posePenalties: {
+      "raised-fist": clamp(Number(document.querySelector("#penalty-raised-fist")?.value) || 5, 1, 60),
+      "middle-finger": clamp(Number(document.querySelector("#penalty-middle-finger")?.value) || 5, 1, 60),
+      "lowered-brows": clamp(Number(document.querySelector("#penalty-lowered-brows")?.value) || 5, 1, 60),
+      "both-arms-raised": clamp(Number(document.querySelector("#penalty-both-arms-raised")?.value) || 5, 1, 60),
+      "arms-spread": clamp(Number(document.querySelector("#penalty-arms-spread")?.value) || 5, 1, 60),
+    },
   };
 
   try {
@@ -133,19 +138,28 @@ function renderPlayers(players) {
 
     const controls = document.createElement("div");
     controls.className = "player-adjustments";
+    const addSubtractWrapper = document.createElement("div");
+    addSubtractWrapper.className = "add-subtract-wrapper";
+    const addSlider = document.createElement("input");
+    addSlider.type = "range";
+    addSlider.min = "0";
+    addSlider.max = "60";
+    addSlider.value = String(Math.min(60, Math.max(0, adjustment)));
+    addSlider.className = "time-adjust-slider";
+    const subtractSlider = document.createElement("input");
+    subtractSlider.type = "range";
+    subtractSlider.min = "0";
+    subtractSlider.max = "60";
+    subtractSlider.value = String(Math.min(60, Math.max(0, -adjustment)));
+    subtractSlider.className = "time-adjust-slider";
+    addSubtractWrapper.append(addSlider, subtractSlider);
+
     const button = document.createElement("button");
     button.type = "button";
     button.dataset.playerId = String(player.id);
-    button.dataset.adjustment = "1";
-    button.setAttribute("aria-label", `Add ${manualSecondsInput.value} seconds to Player ${player.id}`);
-    button.textContent = `+${manualSecondsInput.value}s`;
-    const subtractButton = document.createElement("button");
-    subtractButton.type = "button";
-    subtractButton.dataset.playerId = String(player.id);
-    subtractButton.dataset.adjustment = "-1";
-    subtractButton.setAttribute("aria-label", `Subtract ${manualSecondsInput.value} seconds from Player ${player.id}`);
-    subtractButton.textContent = `-${manualSecondsInput.value}s`;
-    controls.append(button, subtractButton);
+    button.setAttribute("aria-label", `Apply time transfer to Player ${player.id}`);
+    button.textContent = `Give +${addTimeInput?.value ?? 5}s / take −${subtractTimeInput?.value ?? 5}s`;
+    controls.append(button, addSubtractWrapper);
 
     item.append(details, controls);
     playerList.append(item);
@@ -159,7 +173,10 @@ function renderQuestAssignments() {
   if (quests.global) {
     const globalCard = document.createElement("article");
     globalCard.className = "quest-card";
-    globalCard.innerHTML = `<strong>For everyone</strong><h3>${quests.global.title}</h3><p>${quests.global.description}</p>`;
+    const remaining = Number.isFinite(quests.global.expiresAt)
+      ? Math.max(0, Math.ceil((quests.global.expiresAt - Date.now()) / 1000))
+      : null;
+    globalCard.innerHTML = `<strong>For everyone</strong><h3>${quests.global.title}</h3><p>${quests.global.description}</p>${remaining !== null ? `<output>Hold time: ${remaining}s</output>` : ""}`;
     questAdminList.append(globalCard);
   }
 
@@ -167,7 +184,10 @@ function renderQuestAssignments() {
     if (!assignment?.quest) continue;
     const card = document.createElement("article");
     card.className = "quest-card";
-    card.innerHTML = `<strong>Player ${assignment.playerId}</strong><h3>${assignment.quest.title}</h3><p>${assignment.quest.description}</p>`;
+    const remaining = Number.isFinite(assignment.quest.expiresAt)
+      ? Math.max(0, Math.ceil((assignment.quest.expiresAt - Date.now()) / 1000))
+      : null;
+    card.innerHTML = `<strong>Player ${assignment.playerId}</strong><h3>${assignment.quest.title}</h3><p>${assignment.quest.description}</p>${remaining !== null ? `<output>Hold time: ${remaining}s</output>` : ""}`;
     questAdminList.append(card);
   }
 }
@@ -186,7 +206,7 @@ async function rerollGlobalQuest() {
 
 async function rerollPlayerQuests() {
   const playerIds = visiblePlayers.map((player) => player.id);
-  const next = createQuestAssignments(playerIds);
+  const next = createQuestAssignments(playerIds, Number(questHoldInput?.value) || DEFAULT_QUEST_HOLD_SECONDS);
   quests = { global: quests.global ?? next.global, players: next.players };
   renderQuestAssignments();
   await writeSharedGameState({ quests });
@@ -223,6 +243,26 @@ async function refreshPlayers() {
           timerSecondsInput.value = String(sharedGame.rules.playerTimerSeconds % 60);
           updateTimerOutput();
         }
+        if (Number.isFinite(sharedGame.rules.questHoldSeconds) && questHoldInput) {
+          questHoldInput.value = String(clamp(sharedGame.rules.questHoldSeconds, 1, 60));
+          questHoldOutput.value = `${questHoldInput.value} s`;
+        }
+        if (sharedGame.rules.posePenalties && typeof sharedGame.rules.posePenalties === "object") {
+          for (const [cueId, inputId] of Object.entries({
+            "raised-fist": "penalty-raised-fist",
+            "middle-finger": "penalty-middle-finger",
+            "lowered-brows": "penalty-lowered-brows",
+            "both-arms-raised": "penalty-both-arms-raised",
+            "arms-spread": "penalty-arms-spread",
+          })) {
+            const input = document.querySelector(`#${inputId}`);
+            const penalty = sharedGame.rules.posePenalties[cueId];
+            if (input && Number.isFinite(penalty)) {
+              input.value = String(clamp(penalty, 1, 60));
+              document.querySelector(`#${inputId}-value`).value = `-${input.value} s`;
+            }
+          }
+        }
       }
     }
   } catch (error) {
@@ -243,7 +283,7 @@ async function refreshPlayers() {
   visiblePlayers = activePlayers;
 
   if (!quests.global || quests.players.length !== Math.min(2, activePlayers.length)) {
-    const next = createQuestAssignments(activePlayers.map((player) => player.id));
+    const next = createQuestAssignments(activePlayers.map((player) => player.id), Number(questHoldInput?.value) || DEFAULT_QUEST_HOLD_SECONDS);
     quests = { ...next, global: quests.global ?? next.global };
     renderQuestAssignments();
     writeSharedGameState({ quests }).catch((error) => {
@@ -264,23 +304,27 @@ async function refreshPlayers() {
   renderPlayers(activePlayers);
 }
 
-async function adjustPlayer(playerId, direction) {
+async function adjustPlayer(playerId) {
   const storedGame = readStoredGame();
   let players = storedGame.playerScores ?? storedGame.faceScores ?? storedGame.players ?? [];
   try {
     const latest = await readSharedGameState();
     if (Array.isArray(latest?.players)) players = latest.players;
   } catch {
-    // Keep browser-local players if Supabase is temporarily unavailable.
+    // Keep browser-local player values if Supabase is temporarily unavailable.
   }
-  if (!players.some((player) => player.id === playerId)) return;
 
-  const amount = Number(manualSecondsInput.value) * direction;
+  const selected = players.find((player) => player.id === playerId);
+  if (!selected) return;
+
+  const addSeconds = clamp(Number(addTimeInput?.value) || 5, 1, 60);
+  const subtractSeconds = clamp(Number(subtractTimeInput?.value) || 5, 1, 60);
   const now = Date.now();
+
   for (const player of players) {
-    if (player.id !== playerId) continue;
-    player.points = Math.max(0, (Number(player.points) || 0) + amount);
-    player.timerAdjustmentSeconds = (Number(player.timerAdjustmentSeconds) || 0) + amount;
+    const change = player.id === playerId ? addSeconds : -subtractSeconds;
+    player.points = Math.max(0, (Number(player.points) || 0) + change);
+    player.timerAdjustmentSeconds = (Number(player.timerAdjustmentSeconds) || 0) + change;
     player.timerAdjustmentUpdatedAt = Math.max(
       now,
       Number(player.timerAdjustmentUpdatedAt || 0) + 1,
@@ -288,18 +332,18 @@ async function adjustPlayer(playerId, direction) {
     const existingEnd = Number.isFinite(player.timerEndsAtEpochMs)
       ? Math.max(now, player.timerEndsAtEpochMs)
       : now + getTimerSeconds() * 1000;
-    player.timerEndsAtEpochMs = Math.max(now, existingEnd + amount * 1000);
+    player.timerEndsAtEpochMs = Math.max(now, existingEnd + change * 1000);
   }
-  storedGame.playerScores = players;
 
+  storedGame.playerScores = players;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(storedGame));
     localStorage.removeItem(LEGACY_STORAGE_KEY);
     await writeSharedGameState({ players });
-    settingsStatus.textContent = `Player ${playerId}: ${amount > 0 ? "added" : "subtracted"} ${Math.abs(amount)} seconds.`;
-    refreshPlayers();
+    settingsStatus.textContent = `Player ${playerId} gained ${addSeconds}s; every other player lost ${subtractSeconds}s.`;
+    await refreshPlayers();
   } catch {
-    settingsStatus.textContent = "Player adjustment could not be saved.";
+    settingsStatus.textContent = "Player transfer could not be saved.";
   }
 }
 
@@ -336,20 +380,7 @@ for (const input of [timerMinutesInput, timerSecondsInput]) {
 playerList.addEventListener("click", (event) => {
   const button = event.target.closest("button[data-player-id]");
   if (!button) return;
-  adjustPlayer(Number(button.dataset.playerId), Number(button.dataset.adjustment));
-});
-
-manualSecondsInput.addEventListener("input", () => {
-  manualSecondsOutput.value = `${manualSecondsInput.value} s`;
-  for (const button of playerList.querySelectorAll("button[data-player-id]")) {
-    const direction = Number(button.dataset.adjustment);
-    const signedAmount = direction * Number(manualSecondsInput.value);
-    button.textContent = `${signedAmount > 0 ? "+" : ""}${signedAmount}s`;
-    button.setAttribute(
-      "aria-label",
-      `${signedAmount > 0 ? "Add" : "Subtract"} ${Math.abs(signedAmount)} seconds ${signedAmount > 0 ? "to" : "from"} Player ${button.dataset.playerId}`,
-    );
-  }
+  adjustPlayer(Number(button.dataset.playerId));
 });
 
 refreshPlayersButton.addEventListener("click", refreshPlayers);
@@ -416,3 +447,57 @@ window.setInterval(() => {
   );
   renderPlayers(visiblePlayers);
 }, 1000);
+window.setInterval(renderQuestAssignments, 1000);
+
+const addTimeInput = document.querySelector("#add-time-seconds");
+const addTimeOutput = document.querySelector("#add-time-seconds-value");
+const subtractTimeInput = document.querySelector("#subtract-time-seconds");
+const subtractTimeOutput = document.querySelector("#subtract-time-seconds-value");
+
+addTimeInput?.addEventListener("input", () => {
+  addTimeOutput.value = `${addTimeInput.value} s`;
+  for (const button of playerList.querySelectorAll("button[data-player-id]")) {
+    button.textContent = `Give +${addTimeInput.value}s / take −${subtractTimeInput?.value ?? 5}s`;
+  }
+});
+
+subtractTimeInput?.addEventListener("input", () => {
+  subtractTimeOutput.value = `${subtractTimeInput.value} s`;
+  for (const button of playerList.querySelectorAll("button[data-player-id]")) {
+    button.textContent = `Give +${addTimeInput?.value ?? 5}s / take −${subtractTimeInput.value}s`;
+  }
+});
+
+questHoldInput?.addEventListener("input", () => {
+  questHoldOutput.value = `${questHoldInput.value} s`;
+});
+questHoldInput?.addEventListener("change", saveSettings);
+
+const posePenaltyInputs = [
+  ["raised-fist", "penalty-raised-fist"],
+  ["middle-finger", "penalty-middle-finger"],
+  ["lowered-brows", "penalty-lowered-brows"],
+  ["both-arms-raised", "penalty-both-arms-raised"],
+  ["arms-spread", "penalty-arms-spread"],
+];
+
+const initialRules = { ...readStoredGame().settings, ...readGlobalRules() };
+if (questHoldInput) {
+  questHoldInput.value = String(Number.isFinite(initialRules.questHoldSeconds)
+    ? clamp(initialRules.questHoldSeconds, 1, 60)
+    : DEFAULT_QUEST_HOLD_SECONDS);
+  questHoldOutput.value = `${questHoldInput.value} s`;
+}
+
+for (const [cueId, inputId] of posePenaltyInputs) {
+  const input = document.querySelector(`#${inputId}`);
+  const output = document.querySelector(`#${inputId}-value`);
+  if (!input || !output) continue;
+  const savedPenalty = initialRules.posePenalties?.[cueId];
+  input.value = String(Number.isFinite(savedPenalty) ? clamp(savedPenalty, 1, 60) : 5);
+  output.value = `-${input.value} s`;
+  input.addEventListener("input", () => {
+    output.value = `-${input.value} s`;
+  });
+  input.addEventListener("change", saveSettings);
+}

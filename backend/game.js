@@ -26,8 +26,9 @@ import {
   PLAYER_UPDATES_CHANNEL,
   RULES_STORAGE_KEY,
   STORAGE_KEY,
-  createQuestAssignments,
+  DEFAULT_QUEST_HOLD_SECONDS,
 } from "./game-settings.js";
+import { createQuestAssignments } from "./quests.js";
 import {
   readSharedGameState,
   writeSharedGameState,
@@ -131,6 +132,12 @@ const gameSettings = {
   playerTimerSeconds: Number.isFinite(globalRules.playerTimerSeconds)
     ? Math.max(5, Math.min(3600, globalRules.playerTimerSeconds))
     : DEFAULT_PLAYER_TIMER_SECONDS,
+  questHoldSeconds: Number.isFinite(globalRules.questHoldSeconds)
+    ? Math.max(1, Math.min(60, globalRules.questHoldSeconds))
+    : DEFAULT_QUEST_HOLD_SECONDS,
+  posePenalties: globalRules.posePenalties && typeof globalRules.posePenalties === "object"
+    ? globalRules.posePenalties
+    : {},
 };
 try {
   if (!localStorage.getItem(RULES_STORAGE_KEY) && Object.keys(savedGame.settings).length > 0) {
@@ -156,6 +163,7 @@ let pendingSharedGameState;
 let lastInferenceAt = 0;
 const poseTracks = new Map();
 let quests = { global: null, players: [] };
+let appliedPlayerTimerUpdatedAt = 0;
 const alertedZeroTimerIds = new Set();
 const playerUpdatesChannel = typeof BroadcastChannel === "function"
   ? new BroadcastChannel(PLAYER_UPDATES_CHANNEL)
@@ -343,7 +351,17 @@ function renderQuests() {
     title.textContent = card.quest.title;
     const description = document.createElement("p");
     description.textContent = card.quest.description;
-    item.append(type, title, description);
+    const remainingSeconds = Number.isFinite(card.quest.expiresAt)
+      ? Math.max(0, Math.ceil((card.quest.expiresAt - Date.now()) / 1000))
+      : null;
+    if (remainingSeconds !== null) {
+      const hold = document.createElement("output");
+      hold.className = "quest-hold-countdown";
+      hold.textContent = `Hold time: ${remainingSeconds}s`;
+      item.append(type, title, description, hold);
+    } else {
+      item.append(type, title, description);
+    }
     questList.append(item);
   }
 }
@@ -360,7 +378,7 @@ function reconcileQuests(force = false) {
   const needsPlayers = validAssignments.length !== Math.min(2, playerIds.length);
 
   if (force || !quests.global || needsPlayers) {
-    const next = createQuestAssignments(playerIds);
+    const next = createQuestAssignments(playerIds, gameSettings.questHoldSeconds);
     if (!force && quests.global) next.global = quests.global;
     quests = { ...next, players: next.players };
     writeSharedGameState({ quests }).catch((error) => {
@@ -799,7 +817,10 @@ function scoreCueEvents(cuesByPlayer, now) {
 
           const lastAwardAt = track.lastAwardAt.get(cueId) ?? -Infinity;
           if (cue.aggressive && now - lastAwardAt >= CUE_COOLDOWN_MS) {
-            track.timerEndsAt -= cue.penaltySeconds * 1000;
+            const penaltySeconds = Number.isFinite(gameSettings.posePenalties?.[cueId])
+              ? Math.max(1, Math.min(60, gameSettings.posePenalties[cueId]))
+              : Math.max(1, cue.penaltySeconds ?? 5);
+            track.timerEndsAt -= penaltySeconds * 1000;
             track.lastAwardAt.set(cueId, now);
             changed = true;
           } else if (cue.automatic && now - lastAwardAt >= CUE_COOLDOWN_MS) {
@@ -1050,10 +1071,18 @@ function applySharedGame(row) {
         ? Math.max(0, Math.min(10, points))
         : cue.defaultPoints;
     }
-    gameSettings.playerTimerSeconds = Number.isFinite(row.rules.playerTimerSeconds)
+    const sharedTimerSeconds = Number.isFinite(row.rules.playerTimerSeconds)
       ? Math.max(5, Math.min(3600, row.rules.playerTimerSeconds))
       : DEFAULT_PLAYER_TIMER_SECONDS;
-    syncPlayerTimers(performance.now());
+    const timerRevision = Number.isFinite(row.rules.playerTimerUpdatedAt)
+      ? row.rules.playerTimerUpdatedAt
+      : 0;
+    if (timerRevision >= appliedPlayerTimerUpdatedAt && gameSettings.playerTimerSeconds !== sharedTimerSeconds) {
+      appliedPlayerTimerUpdatedAt = timerRevision;
+      gameSettings.playerTimerSeconds = sharedTimerSeconds;
+      syncPlayerTimers(performance.now(), true);
+      saveGame();
+    }
   }
 
   if (Number.isInteger(row.nextPlayerId)) nextPlayerId = row.nextPlayerId;
@@ -1177,7 +1206,7 @@ async function initializeSharedGame() {
       applySharedGame(sharedGame);
       setStatus(`Camera ready. Supabase has ${sharedGame.players.length} player(s).`);
     } else {
-      quests = createQuestAssignments([...playerScores.keys()]);
+      quests = createQuestAssignments([...playerScores.keys()], gameSettings.questHoldSeconds);
       await writeSharedGameState({
         nextPlayerId,
         players: [...playerScores.values()],
@@ -1208,3 +1237,12 @@ async function initializeSharedGame() {
 
 updateScoreboard();
 initializeSharedGame();
+window.setInterval(() => {
+  const now = Date.now();
+  const globalExpired = Number.isFinite(quests.global?.expiresAt) && quests.global.expiresAt <= now;
+  const playerExpired = Array.isArray(quests.players) && quests.players.some((assignment) =>
+    Number.isFinite(assignment.quest?.expiresAt) && assignment.quest.expiresAt <= now,
+  );
+  if (globalExpired || playerExpired) reconcileQuests(true);
+  else renderQuests();
+}, 1000);
