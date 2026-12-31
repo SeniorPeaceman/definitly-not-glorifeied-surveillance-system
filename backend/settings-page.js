@@ -143,7 +143,9 @@ function renderPlayers(players) {
       : 0;
     const remainingSeconds = Number.isFinite(player.timerEndsAtEpochMs)
       ? Math.max(0, Math.ceil((player.timerEndsAtEpochMs - Date.now()) / 1000))
-      : undefined;
+      : Number.isFinite(player.timeLeftSeconds)
+        ? Math.max(0, player.timeLeftSeconds)
+        : undefined;
     const summary = document.createElement("span");
     const timerText = remainingSeconds === undefined ? "--:--" : formatTimer(remainingSeconds);
     const elapsedSeconds = Math.floor(Math.max(0, Number(player.inGameElapsedSeconds) || 0));
@@ -298,9 +300,11 @@ async function refreshPlayers() {
   }
 
   const now = Date.now();
-  const activePlayers = savedPlayers.filter((player) =>
-    !Number.isFinite(player.timerEndsAtEpochMs) || player.timerEndsAtEpochMs > now,
-  );
+  const activePlayers = savedPlayers.filter((player) => {
+    if (Number.isFinite(player.timerEndsAtEpochMs)) return player.timerEndsAtEpochMs > now;
+    if (Number.isFinite(player.timeLeftSeconds)) return player.timeLeftSeconds > 0;
+    return true;
+  });
   visiblePlayers = activePlayers;
 
   if (!quests.global || quests.players.length !== Math.min(2, activePlayers.length)) {
@@ -469,9 +473,11 @@ subscribeToSharedGameState(
   },
 );
 window.setInterval(() => {
-  visiblePlayers = visiblePlayers.filter((player) =>
-    !Number.isFinite(player.timerEndsAtEpochMs) || player.timerEndsAtEpochMs > Date.now(),
-  );
+  visiblePlayers = visiblePlayers.filter((player) => {
+    if (Number.isFinite(player.timerEndsAtEpochMs)) return player.timerEndsAtEpochMs > Date.now();
+    if (Number.isFinite(player.timeLeftSeconds)) return player.timeLeftSeconds > 0;
+    return true;
+  });
   renderPlayers(visiblePlayers);
 }, 1000);
 window.setInterval(renderQuestAssignments, 1000);

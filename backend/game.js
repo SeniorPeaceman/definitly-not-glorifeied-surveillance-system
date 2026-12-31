@@ -200,13 +200,18 @@ function setStatus(message) {
 function queueSharedGameSave(gameState) {
   pendingSharedGameState = gameState;
   window.clearTimeout(sharedSaveTimeoutId);
-  const delay = Math.max(0, 1200 - (Date.now() - lastSharedSaveAt));
+  const delay = Math.max(0, 250 - (Date.now() - lastSharedSaveAt));
   sharedSaveTimeoutId = window.setTimeout(() => {
     const latestState = pendingSharedGameState;
     pendingSharedGameState = undefined;
     lastSharedSaveAt = Date.now();
     writeSharedGameState(latestState)
-      .then(() => playerUpdatesChannel?.postMessage({ type: "players-updated" }))
+      .then(() => {
+        playerUpdatesChannel?.postMessage({ type: "players-updated" });
+        if (location.pathname.endsWith("index.html") || location.pathname.endsWith("/")) {
+          setStatus("Camera live. Player data saved to Supabase.");
+        }
+      })
       .catch((error) => {
         console.error("Supabase game-state save failed:", error);
         setStatus("Player data is local, but Supabase could not save it.");
@@ -1133,11 +1138,25 @@ window.addEventListener("storage", (event) => {
           : track.timerEndsAt + (timerAdjustmentSeconds - previousAdjustment) * 1000;
       }
       playerScores.set(score.id, {
-        ...score,
+        id: score.id,
+        points: score.points,
         actions: score.actions && typeof score.actions === "object" && !Array.isArray(score.actions)
           ? score.actions
           : {},
         timerAdjustmentSeconds,
+        timerAdjustmentUpdatedAt: adjustmentUpdatedAt || undefined,
+        timerEndsAtEpochMs: Number.isFinite(score.timerEndsAtEpochMs)
+          ? score.timerEndsAtEpochMs
+          : undefined,
+        timeLeftSeconds: Number.isFinite(score.timeLeftSeconds)
+          ? Math.max(0, score.timeLeftSeconds)
+          : undefined,
+        hitPoseCount: Number.isInteger(score.hitPoseCount)
+          ? Math.max(0, score.hitPoseCount)
+          : undefined,
+        inGameElapsedSeconds: track
+          ? track.inGameElapsedSeconds
+          : remoteElapsedSeconds,
       });
     }
 
@@ -1241,6 +1260,12 @@ function applySharedGame(row) {
         timerAdjustmentUpdatedAt: adjustmentUpdatedAt || undefined,
         timerEndsAtEpochMs: Number.isFinite(score.timerEndsAtEpochMs)
           ? score.timerEndsAtEpochMs
+          : undefined,
+        timeLeftSeconds: Number.isFinite(score.timeLeftSeconds)
+          ? Math.max(0, score.timeLeftSeconds)
+          : undefined,
+        hitPoseCount: Number.isInteger(score.hitPoseCount)
+          ? Math.max(0, score.hitPoseCount)
           : undefined,
         inGameElapsedSeconds: track
           ? track.inGameElapsedSeconds
