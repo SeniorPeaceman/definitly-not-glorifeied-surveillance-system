@@ -99,11 +99,11 @@ async function saveSettingsNow() {
     playerTimerUpdatedAt: Date.now(),
     questHoldSeconds: clamp(Number(questHoldInput?.value) || DEFAULT_QUEST_HOLD_SECONDS, 1, 60),
     posePenalties: {
-      "raised-fist": clamp(Number(document.querySelector("#penalty-raised-fist")?.value) || 5, 1, 60),
-      "middle-finger": clamp(Number(document.querySelector("#penalty-middle-finger")?.value) || 5, 1, 60),
-      "lowered-brows": clamp(Number(document.querySelector("#penalty-lowered-brows")?.value) || 5, 1, 60),
-      "both-arms-raised": clamp(Number(document.querySelector("#penalty-both-arms-raised")?.value) || 5, 1, 60),
-      "arms-spread": clamp(Number(document.querySelector("#penalty-arms-spread")?.value) || 5, 1, 60),
+      "raised-fist": clamp(Number(document.querySelector("#penalty-raised-fist")?.value) || 3, 1, 10),
+      "middle-finger": clamp(Number(document.querySelector("#penalty-middle-finger")?.value) || 5, 1, 10),
+      "lowered-brows": clamp(Number(document.querySelector("#penalty-lowered-brows")?.value) || 1, 1, 10),
+      "both-arms-raised": clamp(Number(document.querySelector("#penalty-both-arms-raised")?.value) || 2, 1, 10),
+      "arms-spread": clamp(Number(document.querySelector("#penalty-arms-spread")?.value) || 2, 1, 10),
     },
   };
 
@@ -152,28 +152,22 @@ function renderPlayers(players) {
 
     const controls = document.createElement("div");
     controls.className = "player-adjustments";
-    const addSubtractWrapper = document.createElement("div");
-    addSubtractWrapper.className = "add-subtract-wrapper";
-    const addSlider = document.createElement("input");
-    addSlider.type = "range";
-    addSlider.min = "0";
-    addSlider.max = "60";
-    addSlider.value = String(Math.min(60, Math.max(0, adjustment)));
-    addSlider.className = "time-adjust-slider";
-    const subtractSlider = document.createElement("input");
-    subtractSlider.type = "range";
-    subtractSlider.min = "0";
-    subtractSlider.max = "60";
-    subtractSlider.value = String(Math.min(60, Math.max(0, -adjustment)));
-    subtractSlider.className = "time-adjust-slider";
-    addSubtractWrapper.append(addSlider, subtractSlider);
 
-    const button = document.createElement("button");
-    button.type = "button";
-    button.dataset.playerId = String(player.id);
-    button.setAttribute("aria-label", `Apply time transfer to Player ${player.id}`);
-    button.textContent = `Give +${addTimeInput?.value ?? 5}s / take −${subtractTimeInput?.value ?? 5}s`;
-    controls.append(button, addSubtractWrapper);
+    const addButton = document.createElement("button");
+    addButton.type = "button";
+    addButton.dataset.playerId = String(player.id);
+    addButton.dataset.adjustment = "add";
+    addButton.setAttribute("aria-label", `Add seconds to Player ${player.id}`);
+    addButton.textContent = `Add +${addTimeInput?.value ?? 5}s`;
+
+    const subtractButton = document.createElement("button");
+    subtractButton.type = "button";
+    subtractButton.dataset.playerId = String(player.id);
+    subtractButton.dataset.adjustment = "subtract";
+    subtractButton.setAttribute("aria-label", `Subtract seconds from Player ${player.id}`);
+    subtractButton.textContent = `Subtract −${subtractTimeInput?.value ?? 5}s`;
+
+    controls.append(addButton, subtractButton);
 
     item.append(details, controls);
     playerList.append(item);
@@ -252,7 +246,7 @@ async function refreshPlayers() {
           if (!input) continue;
           input.value = String(Number.isFinite(points) ? clamp(points, 0, 10) : cue.defaultPoints);
           const output = document.querySelector(`#${cue.input}-value`);
-          if (output) output.value = `+${input.value}s`;
+          if (output) output.value = `+${input.value}`;
         }
         if (Number.isFinite(sharedGame.rules.playerTimerSeconds)) {
           timerMinutesInput.value = String(Math.floor(sharedGame.rules.playerTimerSeconds / 60));
@@ -274,8 +268,9 @@ async function refreshPlayers() {
             const input = document.querySelector(`#${inputId}`);
             const penalty = sharedGame.rules.posePenalties[cueId];
             if (input && Number.isFinite(penalty)) {
-              input.value = String(clamp(penalty, 1, 60));
-              document.querySelector(`#${inputId}-value`).value = `-${input.value} s`;
+              input.value = String(clamp(penalty, 1, 10));
+              const output = document.querySelector(`#${inputId}-value`);
+              if (output) output.value = `-${input.value} ${input.value === "1" ? "point" : "points"}`;
             }
           }
         }
@@ -320,7 +315,7 @@ async function refreshPlayers() {
   renderPlayers(activePlayers);
 }
 
-async function adjustPlayer(playerId) {
+async function adjustPlayer(playerId, adjustment) {
   const storedGame = readStoredGame();
   let players = storedGame.playerScores ?? storedGame.faceScores ?? storedGame.players ?? [];
   try {
@@ -333,33 +328,32 @@ async function adjustPlayer(playerId) {
   const selected = players.find((player) => player.id === playerId);
   if (!selected) return;
 
-  const addSeconds = clamp(Number(addTimeInput?.value) || 5, 1, 60);
-  const subtractSeconds = clamp(Number(subtractTimeInput?.value) || 5, 1, 60);
+  const amount = adjustment === "add"
+    ? clamp(Number(addTimeInput?.value) || 5, 1, 60)
+    : -clamp(Number(subtractTimeInput?.value) || 5, 1, 60);
   const now = Date.now();
 
-  for (const player of players) {
-    const change = player.id === playerId ? addSeconds : -subtractSeconds;
-    player.points = Math.max(0, (Number(player.points) || 0) + change);
-    player.timerAdjustmentSeconds = (Number(player.timerAdjustmentSeconds) || 0) + change;
-    player.timerAdjustmentUpdatedAt = Math.max(
-      now,
-      Number(player.timerAdjustmentUpdatedAt || 0) + 1,
-    );
-    const existingEnd = Number.isFinite(player.timerEndsAtEpochMs)
-      ? Math.max(now, player.timerEndsAtEpochMs)
-      : now + getTimerSeconds() * 1000;
-    player.timerEndsAtEpochMs = Math.max(now, existingEnd + change * 1000);
-  }
+  selected.timerAdjustmentSeconds = (Number(selected.timerAdjustmentSeconds) || 0) + amount;
+  selected.timerAdjustmentUpdatedAt = Math.max(
+    now,
+    Number(selected.timerAdjustmentUpdatedAt || 0) + 1,
+  );
+  const existingEnd = Number.isFinite(selected.timerEndsAtEpochMs)
+    ? Math.max(now, selected.timerEndsAtEpochMs)
+    : now + getTimerSeconds() * 1000;
+  selected.timerEndsAtEpochMs = Math.max(now, existingEnd + amount * 1000);
 
   storedGame.playerScores = players;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(storedGame));
     localStorage.removeItem(LEGACY_STORAGE_KEY);
     await writeSharedGameState({ players });
-    settingsStatus.textContent = `Player ${playerId} gained ${addSeconds}s; every other player lost ${subtractSeconds}s.`;
+    settingsStatus.textContent = amount >= 0
+      ? `Added ${amount}s to Player ${playerId}.`
+      : `Subtracted ${Math.abs(amount)}s from Player ${playerId}.`;
     await refreshPlayers();
   } catch {
-    settingsStatus.textContent = "Player transfer could not be saved.";
+    settingsStatus.textContent = "Player timer adjustment could not be saved.";
   }
 }
 
@@ -376,11 +370,12 @@ timerSecondsInput.value = String(savedTimerSeconds % 60);
 for (const cue of CUES) {
   const input = document.querySelector(`#${cue.input}`);
   const output = document.querySelector(`#${cue.input}-value`);
+  if (!input || !output) continue;
   const savedPoints = savedSettings[cue.id];
   input.value = String(Number.isFinite(savedPoints) ? clamp(savedPoints, 0, 10) : cue.defaultPoints);
-  output.value = `+${input.value}s`;
+  output.value = `+${input.value}`;
   input.addEventListener("input", () => {
-    output.value = `+${input.value}s`;
+    output.value = `+${input.value}`;
     saveSettings();
   });
 }
@@ -396,7 +391,7 @@ for (const input of [timerMinutesInput, timerSecondsInput]) {
 playerList.addEventListener("click", (event) => {
   const button = event.target.closest("button[data-player-id]");
   if (!button) return;
-  adjustPlayer(Number(button.dataset.playerId));
+  adjustPlayer(Number(button.dataset.playerId), button.dataset.adjustment);
 });
 
 refreshPlayersButton.addEventListener("click", refreshPlayers);
@@ -429,7 +424,7 @@ window.addEventListener("storage", (event) => {
       const points = updatedRules[cue.id];
       const input = document.querySelector(`#${cue.input}`);
       input.value = String(Number.isFinite(points) ? clamp(points, 0, 10) : cue.defaultPoints);
-      document.querySelector(`#${cue.input}-value`).value = `+${input.value}s`;
+      document.querySelector(`#${cue.input}-value`).value = `+${input.value}`;
     }
   } catch {
     settingsStatus.textContent = "Could not load updated global rules.";
@@ -472,15 +467,15 @@ const subtractTimeOutput = document.querySelector("#subtract-time-seconds-value"
 
 addTimeInput?.addEventListener("input", () => {
   addTimeOutput.value = `${addTimeInput.value} s`;
-  for (const button of playerList.querySelectorAll("button[data-player-id]")) {
-    button.textContent = `Give +${addTimeInput.value}s / take −${subtractTimeInput?.value ?? 5}s`;
+  for (const button of playerList.querySelectorAll('button[data-adjustment="add"]')) {
+    button.textContent = `Add +${addTimeInput.value}s`;
   }
 });
 
 subtractTimeInput?.addEventListener("input", () => {
   subtractTimeOutput.value = `${subtractTimeInput.value} s`;
-  for (const button of playerList.querySelectorAll("button[data-player-id]")) {
-    button.textContent = `Give +${addTimeInput?.value ?? 5}s / take −${subtractTimeInput.value}s`;
+  for (const button of playerList.querySelectorAll('button[data-adjustment="subtract"]')) {
+    button.textContent = `Subtract −${subtractTimeInput.value}s`;
   }
 });
 
@@ -510,10 +505,16 @@ for (const [cueId, inputId] of posePenaltyInputs) {
   const output = document.querySelector(`#${inputId}-value`);
   if (!input || !output) continue;
   const savedPenalty = initialRules.posePenalties?.[cueId];
-  input.value = String(Number.isFinite(savedPenalty) ? clamp(savedPenalty, 1, 60) : 5);
-  output.value = `-${input.value} s`;
+  input.value = String(Number.isFinite(savedPenalty) ? clamp(savedPenalty, 1, 10) : ({
+    "raised-fist": 3,
+    "middle-finger": 5,
+    "lowered-brows": 1,
+    "both-arms-raised": 2,
+    "arms-spread": 2,
+  }[cueId]));
+  output.value = `-${input.value} ${input.value === "1" ? "point" : "points"}`;
   input.addEventListener("input", () => {
-    output.value = `-${input.value} s`;
+    output.value = `-${input.value} ${input.value === "1" ? "point" : "points"}`;
   });
   input.addEventListener("change", saveSettings);
 }

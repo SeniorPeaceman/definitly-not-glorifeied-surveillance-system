@@ -829,10 +829,10 @@ function scoreCueEvents(cuesByPlayer, now) {
 
           const lastAwardAt = track.lastAwardAt.get(cueId) ?? -Infinity;
           if (cue.aggressive && now - lastAwardAt >= CUE_COOLDOWN_MS) {
-            const penaltySeconds = Number.isFinite(gameSettings.posePenalties?.[cueId])
-              ? Math.max(1, Math.min(60, gameSettings.posePenalties[cueId]))
-              : Math.max(1, cue.penaltySeconds ?? 5);
-            track.timerEndsAt -= penaltySeconds * 1000;
+            const penaltyPoints = Number.isFinite(gameSettings.posePenalties?.[cueId])
+              ? Math.max(1, Math.min(10, gameSettings.posePenalties[cueId]))
+              : Math.max(1, cue.defaultPoints ?? 1);
+            playerScore.points = Math.max(0, playerScore.points - penaltyPoints);
             track.lastAwardAt.set(cueId, now);
             changed = true;
           } else if (cue.automatic && now - lastAwardAt >= CUE_COOLDOWN_MS) {

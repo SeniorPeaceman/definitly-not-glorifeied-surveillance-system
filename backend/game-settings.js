@@ -6,11 +6,10 @@ export const DEFAULT_PLAYER_TIMER_SECONDS = 300;
 export const DEFAULT_QUEST_HOLD_SECONDS = 10;
 
 export const CUES = [
-  { id: "fist", label: "Schnick-Schnack-Schnuck", input: "points-fist", defaultPoints: 2, automatic: true, aggressive: false, penaltySeconds: 0 },
-  { id: "raised-fist", label: "Raised fist", input: "points-raised-fist", defaultPoints: 3, automatic: false, aggressive: true, penaltySeconds: 5 },
-  { id: "middle-finger", label: "Middle finger", input: "points-middle-finger", defaultPoints: 5, automatic: false, aggressive: true, penaltySeconds: 5 },
+  { id: "raised-fist", label: "Raised fist", input: "points-raised-fist", defaultPoints: 3, automatic: false, aggressive: true, penaltySeconds: 0 },
+  { id: "middle-finger", label: "Middle finger", input: "points-middle-finger", defaultPoints: 5, automatic: false, aggressive: true, penaltySeconds: 0 },
   { id: "open-mouth", label: "Open mouth", input: "points-open-mouth", defaultPoints: 1, automatic: false, aggressive: false, penaltySeconds: 0 },
-  { id: "lowered-brows", label: "Lowered brows", input: "points-lowered-brows", defaultPoints: 1, automatic: false, aggressive: true, penaltySeconds: 5 },
-  { id: "both-arms-raised", label: "Both arms raised", input: "points-both-arms-raised", defaultPoints: 2, automatic: false, aggressive: true, penaltySeconds: 5 },
-  { id: "arms-spread", label: "Arms spread", input: "points-arms-spread", defaultPoints: 2, automatic: false, aggressive: true, penaltySeconds: 5 },
+  { id: "lowered-brows", label: "Lowered brows", input: "points-lowered-brows", defaultPoints: 1, automatic: false, aggressive: true, penaltySeconds: 0 },
+  { id: "both-arms-raised", label: "Both arms raised", input: "points-both-arms-raised", defaultPoints: 2, automatic: false, aggressive: true, penaltySeconds: 0 },
+  { id: "arms-spread", label: "Arms spread", input: "points-arms-spread", defaultPoints: 2, automatic: false, aggressive: true, penaltySeconds: 0 },
 ];
