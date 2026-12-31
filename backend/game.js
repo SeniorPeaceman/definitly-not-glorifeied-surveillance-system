@@ -911,6 +911,53 @@ function detectFrame() {
   animationFrameId = requestAnimationFrame(detectFrame);
 }
 
+// Wait for the browser to attach enough media data before starting playback.
+async function waitForVideoReady() {
+  if (video.readyState >= HTMLMediaElement.HAVE_METADATA) return;
+  await new Promise((resolve, reject) => {
+    const timeoutId = window.setTimeout(() => {
+      cleanup();
+      reject(new Error("The camera stream did not become ready."));
+    }, 10000);
+    function cleanup() {
+      window.clearTimeout(timeoutId);
+      video.removeEventListener("loadedmetadata", handleLoadedMetadata);
+      video.removeEventListener("error", handleVideoError);
+    }
+    function handleLoadedMetadata() {
+      cleanup();
+      resolve();
+    }
+    function handleVideoError() {
+      cleanup();
+      reject(new Error("The camera video stream could not be played."));
+    }
+    video.addEventListener("loadedmetadata", handleLoadedMetadata, { once: true });
+    video.addEventListener("error", handleVideoError, { once: true });
+  });
+}
+
+async function requestCameraStream() {
+  const preferredConstraints = {
+    audio: false,
+    video: {
+      facingMode: { ideal: "user" },
+      width: { ideal: 640 },
+      height: { ideal: 480 },
+      frameRate: { ideal: 24, max: 30 },
+    },
+  };
+
+  try {
+    return await navigator.mediaDevices.getUserMedia(preferredConstraints);
+  } catch (error) {
+    if (error.name === "OverconstrainedError" || error.name === "ConstraintNotSatisfiedError") {
+      return navigator.mediaDevices.getUserMedia({ audio: false, video: true });
+    }
+    throw error;
+  }
+}
+
 // Request camera permission, initialize all three models, and start the frame loop.
 async function startCamera() {
   startButton.disabled = true;
@@ -921,17 +968,16 @@ async function startCamera() {
       throw new Error("Camera access needs HTTPS and a supported browser.");
     }
 
-    cameraStream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: {
-        facingMode: { ideal: "user" },
-        width: { ideal: 640 },
-        height: { ideal: 480 },
-        frameRate: { ideal: 24, max: 30 },
-      },
-    });
+    cameraStream = await requestCameraStream();
     video.srcObject = cameraStream;
+    await waitForVideoReady();
     await video.play();
+
+    for (const track of cameraStream.getVideoTracks()) {
+      track.addEventListener("ended", () => {
+        stopCamera("Camera disconnected. Reconnect it, then start the camera again.");
+      }, { once: true });
+    }
 
     if (!faceLandmarker || !handLandmarker || !poseLandmarker) {
       setStatus("Loading face, hand, and pose models…");
