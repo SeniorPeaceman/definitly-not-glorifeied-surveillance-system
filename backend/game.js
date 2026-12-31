@@ -94,6 +94,13 @@ function readSavedGame() {
         inGameElapsedSeconds: Number.isFinite(score.inGameElapsedSeconds)
           ? Math.max(0, score.inGameElapsedSeconds)
           : 0,
+        timeLeftSeconds: Number.isFinite(score.timeLeftSeconds)
+          ? Math.max(0, score.timeLeftSeconds)
+          : undefined,
+        hitPoseCount: Number.isInteger(score.hitPoseCount)
+          ? Math.max(0, score.hitPoseCount)
+          : Object.values(score.actions ?? {}).reduce((total, count) =>
+            total + (Number.isInteger(count) && count > 0 ? count : 0), 0),
       };
     });
     const unassignedScores = Array.isArray(saved?.unassignedScores)
@@ -246,16 +253,27 @@ function saveGame() {
     }
     const savedPlayerScores = [...playerScores.values()].map((score) => {
       const track = poseTracks.get(score.id);
+      const hitPoseCount = Object.values(score.actions ?? {}).reduce(
+        (total, count) => total + (Number.isInteger(count) && count > 0 ? count : 0),
+        0,
+      );
       if (track) {
         score.inGameElapsedSeconds = track.inGameElapsedSeconds;
+        const timeLeftSeconds = Math.max(0, Math.ceil((track.timerEndsAt - now) / 1000));
         return {
           ...score,
+          timeLeftSeconds,
+          hitPoseCount,
           timerEndsAtEpochMs: nowEpochMs + Math.max(0, track.timerEndsAt - now),
           inGameElapsedSeconds: track.inGameElapsedSeconds,
         };
       }
       return {
         ...score,
+        timeLeftSeconds: Number.isFinite(score.timeLeftSeconds)
+          ? Math.max(0, score.timeLeftSeconds)
+          : 0,
+        hitPoseCount,
         inGameElapsedSeconds: Number.isFinite(score.inGameElapsedSeconds)
           ? score.inGameElapsedSeconds
           : 0,

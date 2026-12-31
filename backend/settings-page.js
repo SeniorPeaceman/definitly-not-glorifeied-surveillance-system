@@ -27,6 +27,10 @@ const timerMinutesInput = document.querySelector("#player-timer-minutes");
 const timerSecondsInput = document.querySelector("#player-timer-seconds");
 const questHoldInput = document.querySelector("#quest-hold-seconds");
 const questHoldOutput = document.querySelector("#quest-hold-seconds-value");
+const addTimeInput = document.querySelector("#add-time-seconds");
+const addTimeOutput = document.querySelector("#add-time-seconds-value");
+const subtractTimeInput = document.querySelector("#subtract-time-seconds");
+const subtractTimeOutput = document.querySelector("#subtract-time-seconds-value");
 const playerUpdatesChannel = typeof BroadcastChannel === "function"
   ? new BroadcastChannel(PLAYER_UPDATES_CHANNEL)
   : undefined;
@@ -147,7 +151,13 @@ function renderPlayers(players) {
       .filter((cue) => cue.aggressive && Number(player.actions?.[cue.id]) > 0)
       .map((cue) => `${cue.label} (${player.actions[cue.id]})`)
       .join(", ") || "None";
-    summary.textContent = `In game: ${formatTimer(elapsedSeconds)} | Countdown: ${timerText} | Seconds: ${player.points} | Aggressive poses: ${aggressiveActions} | Timer change: ${adjustment > 0 ? "+" : ""}${adjustment}s`;
+    const hitPoseCount = Number.isInteger(player.hitPoseCount)
+      ? player.hitPoseCount
+      : Object.values(player.actions ?? {}).reduce(
+        (total, count) => total + (Number.isInteger(count) && count > 0 ? count : 0),
+        0,
+      );
+    summary.textContent = `In game: ${formatTimer(elapsedSeconds)} | Time left: ${timerText} | Hit poses: ${hitPoseCount} | Points: ${player.points} | Timer change: ${adjustment > 0 ? '+' : ''}${adjustment}s`;
     details.append(title, summary);
 
     const controls = document.createElement("div");
@@ -316,44 +326,50 @@ async function refreshPlayers() {
 }
 
 async function adjustPlayer(playerId, adjustment) {
-  const storedGame = readStoredGame();
-  let players = storedGame.playerScores ?? storedGame.faceScores ?? storedGame.players ?? [];
+  let players = [];
   try {
     const latest = await readSharedGameState();
-    if (Array.isArray(latest?.players)) players = latest.players;
-  } catch {
-    // Keep browser-local player values if Supabase is temporarily unavailable.
+    players = Array.isArray(latest?.players) ? latest.players : [];
+  } catch (error) {
+    const storedGame = readStoredGame();
+    players = storedGame.playerScores ?? storedGame.faceScores ?? storedGame.players ?? [];
   }
 
   const selected = players.find((player) => player.id === playerId);
-  if (!selected) return;
+  if (!selected) {
+    settingsStatus.textContent = `Player ${playerId} is no longer active.`;
+    await refreshPlayers();
+    return;
+  }
 
   const amount = adjustment === "add"
     ? clamp(Number(addTimeInput?.value) || 5, 1, 60)
     : -clamp(Number(subtractTimeInput?.value) || 5, 1, 60);
   const now = Date.now();
+  const currentEnd = Number.isFinite(selected.timerEndsAtEpochMs)
+    ? selected.timerEndsAtEpochMs
+    : now + (Number.isFinite(selected.timeLeftSeconds)
+      ? Math.max(0, selected.timeLeftSeconds)
+      : getTimerSeconds()) * 1000;
+  const nextEnd = Math.max(now, currentEnd + amount * 1000);
 
+  selected.timerEndsAtEpochMs = nextEnd;
+  selected.timeLeftSeconds = Math.max(0, Math.ceil((nextEnd - now) / 1000));
   selected.timerAdjustmentSeconds = (Number(selected.timerAdjustmentSeconds) || 0) + amount;
-  selected.timerAdjustmentUpdatedAt = Math.max(
-    now,
-    Number(selected.timerAdjustmentUpdatedAt || 0) + 1,
-  );
-  const existingEnd = Number.isFinite(selected.timerEndsAtEpochMs)
-    ? Math.max(now, selected.timerEndsAtEpochMs)
-    : now + getTimerSeconds() * 1000;
-  selected.timerEndsAtEpochMs = Math.max(now, existingEnd + amount * 1000);
+  selected.timerAdjustmentUpdatedAt = now;
 
+  const storedGame = readStoredGame();
   storedGame.playerScores = players;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(storedGame));
     localStorage.removeItem(LEGACY_STORAGE_KEY);
     await writeSharedGameState({ players });
     settingsStatus.textContent = amount >= 0
-      ? `Added ${amount}s to Player ${playerId}.`
-      : `Subtracted ${Math.abs(amount)}s from Player ${playerId}.`;
+      ? `Player ${playerId}: added ${amount}s.`
+      : `Player ${playerId}: subtracted ${Math.abs(amount)}s.`;
     await refreshPlayers();
-  } catch {
-    settingsStatus.textContent = "Player timer adjustment could not be saved.";
+  } catch (error) {
+    settingsStatus.textContent = `Could not save Player ${playerId}: ${error.message}`;
   }
 }
 
@@ -459,11 +475,6 @@ window.setInterval(() => {
   renderPlayers(visiblePlayers);
 }, 1000);
 window.setInterval(renderQuestAssignments, 1000);
-
-const addTimeInput = document.querySelector("#add-time-seconds");
-const addTimeOutput = document.querySelector("#add-time-seconds-value");
-const subtractTimeInput = document.querySelector("#subtract-time-seconds");
-const subtractTimeOutput = document.querySelector("#subtract-time-seconds-value");
 
 addTimeInput?.addEventListener("input", () => {
   addTimeOutput.value = `${addTimeInput.value} s`;
